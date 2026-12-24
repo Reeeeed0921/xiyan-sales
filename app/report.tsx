@@ -1,0 +1,74 @@
+import type { Evidence } from "../lib/evidence";
+import type { Result } from "../lib/validator";
+import type { Report } from "../lib/schema";
+export const sections = {
+  needs: "客户真正要什么",
+  facts: "事实清单",
+  audit: "项目卡对账",
+  questions: "未确认事项清单",
+  actions: "下一步动作",
+};
+export default function ReportView({
+  result,
+  evidence,
+  mock,
+}: {
+  result: Result;
+  evidence: Evidence[];
+  mock: boolean;
+}) {
+  const index = new Map(evidence.map((e) => [e.id, e]));
+  return (
+    <>
+      <div className="notice" role="status">
+        {mock
+          ? "Mock 演示 · 仅摘录原文展示结构，未调用模型。"
+          : "模型分析 · 请对照原文复核。"}
+        已剔除 {result.removed} 条无有效引用的结论
+        {mock ? "（含 1 条测试项）" : "。"}
+      </div>
+      {(Object.keys(sections) as (keyof Report)[]).map((key, i) => (
+        <section key={key}>
+          <h3>
+            <span>0{i + 1}</span>
+            {sections[key]}
+          </h3>
+          {!result.report[key].length && (
+            <p className="muted">暂无可引用的条目</p>
+          )}
+          {result.report[key].map((item, j) => (
+            <article key={j}>
+              {"type" in item && <b className="tag">{item.type}</b>}
+              {"field" in item && (
+                <>
+                  <strong>{item.field}</strong>{" "}
+                  <b className="tag">{item.status}</b>
+                </>
+              )}
+              {item.text}
+              {"target" in item && (
+                <div className="meta">
+                  对象　{item.target}　 ·　时间　{item.time}
+                </div>
+              )}
+              <div className="refs">
+                {item.refs.map((id) => {
+                  const source = index.get(id);
+                  return (
+                    <details key={id}>
+                      <summary>{id}</summary>
+                      <blockquote>
+                        {source?.context && <small>{source.context}</small>}
+                        {source?.text}
+                      </blockquote>
+                    </details>
+                  );
+                })}
+              </div>
+            </article>
+          ))}
+        </section>
+      ))}
+    </>
+  );
+}
