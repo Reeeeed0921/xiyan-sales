@@ -24,8 +24,23 @@ export const reportSchema = z.strictObject({
   audit: z.array(
     claim.extend({ field: field, status: z.enum(["保留", "需更新", "存疑"]) }),
   ),
-  questions: z.array(claim),
-  actions: z.array(claim.extend({ target: field, time: field })),
+  questions: z.array(
+    z.union([
+      claim,
+      claim.extend({
+        type: z.literal("疑似串扰"),
+        reason: field,
+      }),
+    ]),
+  ),
+  actions: z.array(
+    claim.extend({
+      target: field,
+      time: field,
+      channel: field,
+      constraints: field,
+    }),
+  ),
 });
 export type Report = z.infer<typeof reportSchema>;
 export type Claim = z.infer<typeof claim>;

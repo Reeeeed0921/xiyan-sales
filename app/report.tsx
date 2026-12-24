@@ -26,6 +26,9 @@ export default function ReportView({
           : "模型分析 · 请对照原文复核。"}
         已剔除 {result.removed} 条无有效引用的结论
         {mock ? "（含 1 条测试项）" : "。"}
+        {result.warnings.length > 0 && (
+          <> 引用存疑 {result.warnings.length} 条，请核对原文。</>
+        )}
       </div>
       {(Object.keys(sections) as (keyof Report)[]).map((key, i) => (
         <section key={key}>
@@ -36,37 +39,55 @@ export default function ReportView({
           {!result.report[key].length && (
             <p className="muted">暂无可引用的条目</p>
           )}
-          {result.report[key].map((item, j) => (
-            <article key={j}>
-              {"type" in item && <b className="tag">{item.type}</b>}
-              {"field" in item && (
-                <>
-                  <strong>{item.field}</strong>{" "}
-                  <b className="tag">{item.status}</b>
-                </>
-              )}
-              {item.text}
-              {"target" in item && (
-                <div className="meta">
-                  对象　{item.target}　 ·　时间　{item.time}
+          {result.report[key].map((item, j) => {
+            const warning = result.warnings.find(
+              (w) => w.section === key && w.index === j,
+            );
+            return (
+              <article key={j}>
+                {warning && (
+                  <b className="tag">
+                    引用存疑 · 未匹配 {warning.missing.join("、")}
+                  </b>
+                )}
+                {"type" in item && <b className="tag">{item.type}</b>}
+                {"field" in item && (
+                  <>
+                    <strong>{item.field}</strong>{" "}
+                    <b className="tag">{item.status}</b>
+                  </>
+                )}
+                {item.text}
+                {"reason" in item && (
+                  <div className="meta">理由　{item.reason}</div>
+                )}
+                {"target" in item && (
+                  <div className="meta">
+                    对象　{item.target}　 ·　时间　{item.time}
+                    {!mock && (
+                      <>
+                        　 ·　渠道　{item.channel}　 ·　限制　{item.constraints}
+                      </>
+                    )}
+                  </div>
+                )}
+                <div className="refs">
+                  {item.refs.map((id) => {
+                    const source = index.get(id);
+                    return (
+                      <details key={id}>
+                        <summary>{id}</summary>
+                        <blockquote>
+                          {source?.context && <small>{source.context}</small>}
+                          {source?.text}
+                        </blockquote>
+                      </details>
+                    );
+                  })}
                 </div>
-              )}
-              <div className="refs">
-                {item.refs.map((id) => {
-                  const source = index.get(id);
-                  return (
-                    <details key={id}>
-                      <summary>{id}</summary>
-                      <blockquote>
-                        {source?.context && <small>{source.context}</small>}
-                        {source?.text}
-                      </blockquote>
-                    </details>
-                  );
-                })}
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </section>
       ))}
     </>

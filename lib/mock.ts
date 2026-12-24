@@ -57,6 +57,8 @@ export function mockReport(evidence: Evidence[]) {
           text: "向相关方核对原文中的跟进要求 " + quote(follow),
           target: "需先确认",
           time: "需先确认",
+          channel: "需先确认",
+          constraints: "需先确认",
           refs: [follow.id],
         },
       ],

@@ -63,5 +63,6 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
   assert.deepEqual(await response.json(), {
     report: { ...modelReport, needs: [good] },
     removed: 1,
+    warnings: [],
   });
 });
