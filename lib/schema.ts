@@ -1,0 +1,31 @@
+import { z } from "zod";
+import { sceneIds, sources } from "./evidence";
+export const requestSchema = z
+  .strictObject({
+    scene: z.enum(sceneIds),
+    materials: z.record(z.enum(sources), z.string()),
+  })
+  .refine(({ materials }) => {
+    const size = Object.values(materials).join("").length;
+    return size <= 40000 && Object.values(materials).some((v) => v.trim());
+  });
+const field = z.string().trim().min(1);
+const claim = z.strictObject({
+  text: field,
+  refs: z.array(z.string()).default([]),
+});
+export const reportSchema = z.strictObject({
+  needs: z.array(claim),
+  facts: z.array(
+    claim.extend({
+      type: z.enum(["客户原话", "销售推测", "未确认", "互相冲突"]),
+    }),
+  ),
+  audit: z.array(
+    claim.extend({ field: field, status: z.enum(["保留", "需更新", "存疑"]) }),
+  ),
+  questions: z.array(claim),
+  actions: z.array(claim.extend({ target: field, time: field })),
+});
+export type Report = z.infer<typeof reportSchema>;
+export type Claim = z.infer<typeof claim>;
