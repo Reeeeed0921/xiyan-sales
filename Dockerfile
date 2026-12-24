@@ -3,7 +3,10 @@ FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY . .
+COPY next.config.ts tsconfig.json ./
+COPY app ./app
+COPY lib ./lib
+COPY data ./data
 RUN npm run build
 
 FROM ${NODE_IMAGE}
