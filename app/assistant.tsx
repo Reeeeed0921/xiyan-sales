@@ -1,0 +1,237 @@
+import { useRef, useState, type RefObject } from "react";
+import type { Evidence, Materials, Scene } from "../lib/evidence";
+import type { Result } from "../lib/validator";
+import ReportView, { References } from "./report";
+
+type Reply = { text: string; refs: string[]; unconfirmed?: boolean };
+type Turn = Reply & { question: string };
+type Task = { action: number } | { question: string };
+const questions = [
+  "客户最在意什么？",
+  "下一步先干哪件？",
+  "哪些话不能跟客户说？",
+];
+
+export default function Assistant({
+  view,
+  context,
+  evidence,
+  result,
+  mock,
+  requiresCode,
+  codeRef,
+}: {
+  view: string;
+  context: { scene: Scene; materials: Materials };
+  evidence: Evidence[];
+  result: Result;
+  mock: boolean;
+  requiresCode: boolean;
+  codeRef: RefObject<string>;
+}) {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [drafts, setDrafts] = useState<Record<number, Reply>>({});
+  const copiedText = useRef("");
+  const [copy, setCopy] = useState("");
+  const [input, setInput] = useState("");
+  const [pending, setPending] = useState<Task | null>(null);
+  const [error, setError] = useState<{ action?: number; message: string }>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const retry = useRef<Task | null>(null);
+  const [accessError, setAccessError] = useState("");
+  const index = new Map(evidence.map((e) => [e.id, e]));
+  const asking = pending && "question" in pending;
+  function unlock(task: Task, message = "") {
+    retry.current = task;
+    setAccessError(message);
+    dialog.current?.showModal();
+  }
+  async function run(task: Task, token = codeRef.current) {
+    if (pending) return;
+    if (requiresCode && !token) return unlock(task);
+    setPending(task);
+    setError(undefined);
+    setCopy("");
+    try {
+      const response = await fetch("/api/assistant", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token
+            ? { Authorization: "Bearer " + encodeURIComponent(token) }
+            : {}),
+        },
+        body: JSON.stringify({
+          context,
+          report: result.report,
+          mock,
+          task:
+            "question" in task
+              ? {
+                  ...task,
+                  history: turns.slice(-6).map(({ question, text, refs }) => ({
+                    question,
+                    text,
+                    refs: refs.slice(0, 8),
+                  })),
+                }
+              : task,
+        }),
+      });
+      const data = await response.json();
+      if (response.status === 403) {
+        codeRef.current = "";
+        return unlock(task, data.error);
+      }
+      if (!response.ok) throw Error(data.error);
+      codeRef.current = token;
+      if ("action" in task) setDrafts({ ...drafts, [task.action]: data });
+      else {
+        setTurns([...turns, { ...task, ...data }]);
+        if (input.trim() === task.question) setInput("");
+      }
+    } catch (err) {
+      setError({
+        action: "action" in task ? task.action : undefined,
+        message: err instanceof Error ? err.message : "请求失败，请重试。",
+      });
+    } finally {
+      setPending(null);
+    }
+  }
+  async function copyDraft(text: string) {
+    copiedText.current = text;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopy("已复制");
+    } catch {
+      setCopy("请手动复制");
+    }
+  }
+  return (
+    <>
+      <div hidden={view !== "report"}>
+        <ReportView
+          result={result}
+          evidence={evidence}
+          mock={mock}
+          renderAction={(action) => {
+            const draft = drafts[action];
+            return (
+              <>
+                <button
+                  className="draftButton"
+                  disabled={!!pending}
+                  onClick={() => run({ action })}
+                >
+                  {pending && "action" in pending && pending.action === action
+                    ? "正在生成…"
+                    : draft
+                      ? "重新生成草稿"
+                      : "生成微信跟进草稿"}
+                </button>
+                {error?.action === action && (
+                  <p role="alert">{error.message}</p>
+                )}
+                {draft && (
+                  <div className="draft">
+                    <div className="line">
+                      <strong>微信跟进草稿</strong>
+                      <button onClick={() => copyDraft(draft.text)}>
+                        {copy && draft.text === copiedText.current
+                          ? copy
+                          : "复制"}
+                      </button>
+                    </div>
+                    <p>{draft.text}</p>
+                    <References refs={draft.refs} index={index} />
+                  </div>
+                )}
+              </>
+            );
+          }}
+        />
+      </div>
+      <div id="assistant" hidden={view !== "chat"}>
+        {mock && <small>Mock 演示</small>}
+        <div aria-live="polite">
+          {turns.map((turn, i) => (
+            <div key={i} className="turn">
+              <p className="ask">{turn.question}</p>
+              <p>{turn.text}</p>
+              {turn.unconfirmed && <small>已核查片段，仅供对照</small>}
+              <References refs={turn.refs} index={index} />
+            </div>
+          ))}
+          {asking && <p className="muted">正在核对原文…</p>}
+          {error && error.action === undefined && (
+            <p role="alert">{error.message}</p>
+          )}
+        </div>
+        <div className="suggestions">
+          {questions.map((question) => (
+            <button
+              key={question}
+              disabled={!!pending}
+              onClick={() => run({ question })}
+            >
+              {question}
+            </button>
+          ))}
+        </div>
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (input.trim()) run({ question: input.trim() });
+          }}
+        >
+          <input
+            aria-label="追问"
+            placeholder="输入关于本次拜访的问题"
+            maxLength={1000}
+            disabled={!!asking}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+          />
+          <button disabled={!input.trim() || !!pending}>发送</button>
+        </form>
+      </div>
+      <dialog
+        ref={dialog}
+        aria-label="输入访问码"
+        onClose={(e) => e.currentTarget.querySelector("form")?.reset()}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const token = String(
+              new FormData(e.currentTarget).get("code") ?? "",
+            ).trim();
+            if (!token) return setAccessError("请输入访问码");
+            dialog.current?.close();
+            if (retry.current) void run(retry.current, token);
+          }}
+        >
+          <h2>输入访问码</h2>
+          <input
+            aria-label="访问码"
+            name="code"
+            required
+            autoFocus
+            autoComplete="off"
+            type="password"
+            placeholder="访问码"
+          />
+          {accessError && <p role="alert">{accessError}</p>}
+          <div className="line">
+            <button type="button" onClick={() => dialog.current?.close()}>
+              取消
+            </button>
+            <button className="run">继续</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}

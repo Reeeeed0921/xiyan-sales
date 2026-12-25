@@ -10,8 +10,19 @@ import {
 } from "../lib/evidence";
 import { mockReport } from "../lib/mock";
 import type { Result } from "../lib/validator";
-import ReportView, { sections } from "./report";
+import Agent, { type Update } from "./agent";
+import Assistant from "./assistant";
+import { sections } from "./report";
 
+const views = {
+  report: "报告",
+  chat: "追问助手",
+  check: "承诺体检",
+  gaps: "信息缺口",
+  update: "增量更新",
+};
+type View = keyof typeof views;
+const navigation = Object.keys(views) as View[];
 const labels = {
   A: "高校科研团队",
   B: "桥梁巡查",
@@ -25,6 +36,19 @@ const sourceLabels = {
   微信: "微信记录",
 };
 export default function Home() {
+  const [view, setView] = useState<View>("report");
+  const [showMaterials, setShowMaterials] = useState(false);
+  const workspace = useRef<HTMLDivElement>(null);
+  function navigate(next: View) {
+    setView(next);
+    if (
+      result &&
+      workspace.current &&
+      workspace.current.getBoundingClientRect().top < 70
+    ) {
+      workspace.current.scrollIntoView({ block: "start" });
+    }
+  }
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [mock, setMock] = useState(false);
@@ -34,8 +58,11 @@ export default function Home() {
   const [scene, setScene] = useState<Scene>("A");
   const [source, setSource] = useState<Source>("项目卡");
   const [drafts, setDrafts] = useState(scenes);
+  const [step, setStep] = useState(0);
+  const accessCode = useRef("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [last, setLast] = useState<Update | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const materials = drafts[scene];
   const evidence = splitEvidence(scene, materials);
@@ -50,7 +77,11 @@ export default function Home() {
       })
       .catch(() => setStatusError(true));
   }, []);
-  function clear() {
+  function clear(destination: View = "report") {
+    setView(destination);
+    setShowMaterials(false);
+    accessCode.current = "";
+    setLast(null);
     setResult(null);
     setError("");
   }
@@ -64,16 +95,26 @@ export default function Home() {
       accessDialog.current?.showModal();
       return;
     }
-    clear();
+    clear(result ? "report" : view);
+    setStep(0);
     setBusy(true);
+    const pause = (ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
     try {
       if (mock) {
-        setResult(mockReport(evidence));
+        for (let i = 1; i <= 3; i++) {
+          await pause(230);
+          setStep(i);
+        }
+        const preview = mockReport(evidence);
+        await pause(230);
+        setResult(preview);
         return;
       }
       const response = await fetch("/api/report", {
         method: "POST",
         headers: {
+          Accept: "application/x-ndjson",
           "Content-Type": "application/json",
           ...(code
             ? { Authorization: "Bearer " + encodeURIComponent(code) }
@@ -81,7 +122,44 @@ export default function Home() {
         },
         body: JSON.stringify({ scene, materials }),
       });
+      if (
+        response.ok &&
+        response.body &&
+        response.headers.get("content-type")?.includes("application/x-ndjson")
+      ) {
+        const reader = response.body
+          .pipeThrough(new TextDecoderStream())
+          .getReader();
+        let buffer = "";
+        let current = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) throw Error();
+          const lines = (buffer + value).split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            const event = JSON.parse(line);
+            if (event.error) return setError(event.error);
+            if (event.step > current) {
+              await pause(220);
+              current = event.step;
+              setStep(current);
+            }
+            if (event.result) {
+              await pause(250);
+              accessCode.current = code;
+              setResult(event.result);
+              return;
+            }
+          }
+        }
+      }
       const payload = await response.json();
+      if (response.ok) {
+        accessCode.current = code;
+        setResult(payload);
+        return;
+      }
       if (response.status === 403) {
         setAccessError(payload.error);
         accessDialog.current?.showModal();
@@ -95,7 +173,6 @@ export default function Home() {
         );
         return;
       }
-      setResult(payload);
     } catch {
       setError("生成失败，请检查网络和服务状态后重试。");
     } finally {
@@ -130,6 +207,24 @@ export default function Home() {
             </svg>
             汐眼 <span>销售助手</span>
           </div>
+          <nav aria-label="工作区">
+            {navigation.map((key) => (
+              <button
+                key={key}
+                aria-current={view === key ? "page" : undefined}
+                disabled={busy || (mock && key !== "report" && key !== "chat")}
+                onClick={(e) => {
+                  navigate(key);
+                  e.currentTarget.scrollIntoView({
+                    block: "nearest",
+                    inline: "nearest",
+                  });
+                }}
+              >
+                {views[key]}
+              </button>
+            ))}
+          </nav>
           <div className="status">
             {statusError
               ? "配置读取失败"
@@ -167,7 +262,7 @@ export default function Home() {
             </button>
           </div>
         </div>
-        <nav>
+        <div className="scenes" role="group" aria-label="选择场景">
           {sceneIds.map((s) => (
             <button
               key={s}
@@ -184,128 +279,184 @@ export default function Home() {
               {labels[s]}
             </button>
           ))}
-        </nav>
-        <div className="grid">
+        </div>
+        <div className="grid" ref={workspace}>
           <aside>
-            <div className="line">
-              <h2>拜访材料</h2>
-              <small>{evidence.length} 段证据</small>
-            </div>
-            <div className="tabs">
-              {sources.map((s) => (
+            <div
+              className="materialCard"
+              data-closed={!!result && !showMaterials}
+            >
+              {result && (
                 <button
-                  key={s}
-                  aria-pressed={source === s}
-                  onClick={() => setSource(s)}
+                  className="materialToggle"
+                  aria-expanded={showMaterials}
+                  onClick={() => setShowMaterials((v) => !v)}
                 >
-                  {sourceLabels[s]}
+                  拜访材料{" "}
+                  <small>
+                    {evidence.length} 段证据　
+                    {showMaterials ? "收起 −" : "展开 ＋"}
+                  </small>
                 </button>
-              ))}
-            </div>
-            <textarea
-              key={scene + source}
-              aria-label={sourceLabels[source]}
-              disabled={busy}
-              value={materials[source]}
-              placeholder={
-                "在这里粘贴" +
-                sourceLabels[source] +
-                "，也可以把混合材料一次贴入「销售随记」。"
-              }
-              onChange={(event) => {
-                setDrafts({
-                  ...drafts,
-                  [scene]: { ...materials, [source]: event.target.value },
-                });
-                clear();
-              }}
-            />
-            <div className="line foot">
-              <small>可直接编辑 · 当前 {materials[source].length} 字</small>
-              {scene !== "X" && (
-                <button
-                  disabled={busy || materials[source] === scenes[scene][source]}
-                  onClick={() => {
+              )}
+              <div className="materialBody">
+                <div className="line">
+                  <h2>拜访材料</h2>
+                  <small>{evidence.length} 段证据</small>
+                </div>
+                <div className="tabs">
+                  {sources.map((s) => (
+                    <button
+                      key={s}
+                      aria-pressed={source === s}
+                      onClick={() => setSource(s)}
+                    >
+                      {sourceLabels[s]}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  key={scene + source}
+                  aria-label={sourceLabels[source]}
+                  disabled={busy}
+                  value={materials[source]}
+                  placeholder={
+                    "在这里粘贴" +
+                    sourceLabels[source] +
+                    "，也可以把混合材料一次贴入「销售随记」。"
+                  }
+                  onChange={(event) => {
                     setDrafts({
                       ...drafts,
-                      [scene]: {
-                        ...materials,
-                        [source]: scenes[scene][source],
-                      },
+                      [scene]: { ...materials, [source]: event.target.value },
                     });
                     clear();
                   }}
-                >
-                  还原本栏
-                </button>
-              )}
-            </div>
-            <button
-              className="run"
-              disabled={busy || (!mock && !configured)}
-              onClick={() => generate()}
-            >
-              {busy
-                ? "正在分析材料…"
-                : mock
-                  ? "生成 Mock 报告"
-                  : "生成分析报告"}{" "}
-              <span>→</span>
-            </button>
-            <dialog
-              ref={accessDialog}
-              aria-labelledby="access-title"
-              onClose={(event) =>
-                event.currentTarget.querySelector("form")?.reset()
-              }
-            >
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const code = String(
-                    new FormData(event.currentTarget).get("code") ?? "",
-                  ).trim();
-                  if (!code) return setAccessError("请输入访问码");
-                  accessDialog.current?.close();
-                  void generate(code);
-                }}
-              >
-                <h2 id="access-title">输入访问码</h2>
-                <input
-                  aria-label="访问码"
-                  name="code"
-                  type="password"
-                  required
-                  autoComplete="off"
-                  autoFocus
-                  placeholder="访问码"
                 />
-                {accessError && <p role="alert">{accessError}</p>}
-                <div className="line">
-                  <button
-                    type="button"
-                    onClick={() => accessDialog.current?.close()}
-                  >
-                    取消
-                  </button>
-                  <button className="run" type="submit">
-                    开始分析
-                  </button>
+                <div className="line foot">
+                  <small>可直接编辑 · 当前 {materials[source].length} 字</small>
+                  {scene !== "X" && (
+                    <button
+                      disabled={
+                        busy || materials[source] === scenes[scene][source]
+                      }
+                      onClick={() => {
+                        setDrafts({
+                          ...drafts,
+                          [scene]: {
+                            ...materials,
+                            [source]: scenes[scene][source],
+                          },
+                        });
+                        clear();
+                      }}
+                    >
+                      还原本栏
+                    </button>
+                  )}
                 </div>
-              </form>
-            </dialog>
-            <small className="hint">
-              {mock
-                ? "仅在本页处理，刷新后编辑内容会丢失。"
-                : configured === false || statusError
-                  ? "模型暂不可用，可切换至 Mock 演示。"
-                  : "生成时会将本项目全部材料发送至模型服务。"}
-            </small>
+                <button
+                  className="run"
+                  disabled={busy || (!mock && !configured)}
+                  onClick={() => generate()}
+                >
+                  {busy
+                    ? "正在分析材料…"
+                    : mock
+                      ? "生成 Mock 报告"
+                      : "生成分析报告"}{" "}
+                  <span>→</span>
+                </button>
+                <dialog
+                  ref={accessDialog}
+                  aria-labelledby="access-title"
+                  onClose={(event) =>
+                    event.currentTarget.querySelector("form")?.reset()
+                  }
+                >
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const code = String(
+                        new FormData(event.currentTarget).get("code") ?? "",
+                      ).trim();
+                      if (!code) return setAccessError("请输入访问码");
+                      accessDialog.current?.close();
+                      void generate(code);
+                    }}
+                  >
+                    <h2 id="access-title">输入访问码</h2>
+                    <input
+                      aria-label="访问码"
+                      name="code"
+                      type="password"
+                      required
+                      autoComplete="off"
+                      autoFocus
+                      placeholder="访问码"
+                    />
+                    {accessError && <p role="alert">{accessError}</p>}
+                    <div className="line">
+                      <button
+                        type="button"
+                        onClick={() => accessDialog.current?.close()}
+                      >
+                        取消
+                      </button>
+                      <button className="run" type="submit">
+                        开始分析
+                      </button>
+                    </div>
+                  </form>
+                </dialog>
+                <small className="hint">
+                  {mock
+                    ? "报告在本页生成，追问和草稿由服务端模拟。"
+                    : configured === false || statusError
+                      ? "模型暂不可用，可切换至 Mock 演示。"
+                      : "模型将分析全部材料，并自动整理信息缺口。"}
+                </small>
+              </div>
+            </div>
+            {!mock && (
+              <div className="shortcuts">
+                <h3>助手工具</h3>
+                {navigation.slice(1).map((key) => (
+                  <button
+                    key={key}
+                    disabled={busy}
+                    onClick={() => navigate(key)}
+                  >
+                    <span>{views[key]}</span>
+                    <span aria-hidden>→</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </aside>
           <div className="paper" aria-busy={busy}>
-            <div className="line">
-              <h2>跟进报告</h2>
-              <small>点击证据编号查看原文</small>
+            <div className="paperHeading">
+              <h2>{view === "report" ? "跟进报告" : views[view]}</h2>
+              {result ? (
+                <div className="reportStats">
+                  <span>{scene === "X" ? "自定义场景" : labels[scene]}</span>
+                  <span>{evidence.length} 段证据</span>
+                  <span>
+                    未确认{" "}
+                    {
+                      result.report.questions.filter((q) => !("reason" in q))
+                        .length
+                    }
+                  </span>
+                  <span>存疑 {result.warnings.length}</span>
+                  <span>剔除 {result.removed}</span>
+                </div>
+              ) : (
+                <small>
+                  {scene === "X" ? "自定义场景" : labels[scene]}　·　
+                  {evidence.length} 段证据
+                </small>
+              )}
             </div>
             {error && (
               <p role="alert">
@@ -319,22 +470,70 @@ export default function Home() {
               </p>
             )}
             {busy ? (
-              <p role="status">正在核对材料与证据，请稍候…</p>
+              <ol className="progress" aria-label="分析进度" aria-live="polite">
+                {["切分证据", "抽取事实", "项目卡对账", "校验引用"].map(
+                  (label, i) => (
+                    <li
+                      key={label}
+                      className={i <= step ? "lit" : ""}
+                      aria-current={step === i ? "step" : undefined}
+                    >
+                      <span>{i < step ? "✓" : i + 1}</span>
+                      {label}
+                    </li>
+                  ),
+                )}
+              </ol>
             ) : result ? (
-              <ReportView result={result} evidence={evidence} mock={mock} />
+              <>
+                {!mock && (
+                  <Agent
+                    tab={view === "report" || view === "chat" ? null : view}
+                    key={"agent-" + evidence.length}
+                    scene={scene}
+                    materials={materials}
+                    result={result}
+                    evidence={evidence}
+                    codeRef={accessCode}
+                    last={last}
+                    onUpdate={(update) => {
+                      setDrafts((prev) => ({
+                        ...prev,
+                        [scene]: update.materials,
+                      }));
+                      setSource(update.source);
+                      setLast(update);
+                      setResult(update.result);
+                    }}
+                  />
+                )}
+                <Assistant
+                  view={view}
+                  key={"assistant-" + evidence.length}
+                  result={result}
+                  evidence={evidence}
+                  mock={mock}
+                  context={{ scene, materials }}
+                  codeRef={accessCode}
+                  requiresCode={requiresCode}
+                />
+              </>
             ) : (
               <div className="empty">
                 <p>
-                  {evidence.length
-                    ? "材料已就绪，点击生成查看报告。"
-                    : "粘贴材料后即可生成报告。"}
+                  {view !== "report"
+                    ? "请先生成报告，再使用" + views[view] + "。"
+                    : evidence.length
+                      ? "材料已就绪，点击生成查看报告。"
+                      : "粘贴材料后即可生成报告。"}
                 </p>
-                {Object.values(sections).map((title, i) => (
-                  <h3 key={title}>
-                    <span>0{i + 1}</span>
-                    {title}
-                  </h3>
-                ))}
+                {view === "report" &&
+                  Object.values(sections).map((title, i) => (
+                    <h3 key={title}>
+                      <span>0{i + 1}</span>
+                      {title}
+                    </h3>
+                  ))}
               </div>
             )}
           </div>

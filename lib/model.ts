@@ -62,14 +62,44 @@ async function complete(
   correction?: Correction,
   items?: ReturnType<typeof reviewItems>,
 ): Promise<string> {
-  const base = (
-    process.env.LLM_BASE_URL || "https://open.bigmodel.cn/api/paas/v4"
-  ).replace(/\/+$/, "");
-  const model = process.env.LLM_MODEL?.trim() || "glm-4.7-flash";
   const rows = evidence.map(({ text, clean, ...meta }) => ({
     ...meta,
     text: clean || text,
   }));
+  return requestCompletion([
+    {
+      role: "system",
+      content: items
+        ? reviewPrompt
+        : systemPrompt +
+          "\n生成前核对清单（证据索引）" +
+          JSON.stringify(checklist(evidence)),
+    },
+    {
+      role: "user",
+      content: JSON.stringify(items ? { evidence: rows, items } : rows),
+    },
+    ...(retry && correction
+      ? [
+          { role: "assistant", content: correction.previous },
+          {
+            role: "user",
+            content:
+              "上次输出校验失败。仅修复下列结构问题，保留有依据的事实。返回完整五个数组的 JSON 对象，不要代码围栏。错误详情：" +
+              correction.issues,
+          },
+        ]
+      : []),
+  ]);
+}
+
+export async function requestCompletion(
+  messages: { role: string; content: string }[],
+) {
+  const base = (
+    process.env.LLM_BASE_URL || "https://open.bigmodel.cn/api/paas/v4"
+  ).replace(/\/+$/, "");
+  const model = process.env.LLM_MODEL?.trim() || "glm-4.7-flash";
   const response = await fetch(base + "/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(model === "glm-5.3-flash" ? 240_000 : 90_000),
@@ -85,31 +115,7 @@ async function complete(
       // GLM-5.3 Flash rejects disabled thinking (upstream code 1210).
       ...(model === "glm-5.3-flash" ? { reasoning_effort: "low" } : {}),
       ...(model === "glm-4.7-flash" ? { thinking: { type: "disabled" } } : {}),
-      messages: [
-        {
-          role: "system",
-          content: items
-            ? reviewPrompt
-            : systemPrompt +
-              "\n生成前核对清单（证据索引）" +
-              JSON.stringify(checklist(evidence)),
-        },
-        {
-          role: "user",
-          content: JSON.stringify(items ? { evidence: rows, items } : rows),
-        },
-        ...(retry && correction
-          ? [
-              { role: "assistant", content: correction.previous },
-              {
-                role: "user",
-                content:
-                  "上次输出校验失败。仅修复下列结构问题，保留有依据的事实。返回完整五个数组的 JSON 对象，不要代码围栏。错误详情：" +
-                  correction.issues,
-              },
-            ]
-          : []),
-      ],
+      messages,
     }),
   });
   if (!response.ok) throw await upstreamFailure(response);
@@ -118,14 +124,20 @@ async function complete(
   return typeof content === "string" ? content : "";
 }
 
-export async function analyze(evidence: Evidence[], call = complete) {
+export async function analyze(
+  evidence: Evidence[],
+  call = complete,
+  progress?: (step: number) => void,
+) {
   let correction: Correction | undefined;
   for (let attempt = 1; attempt <= 3; attempt++) {
     let previous = "";
     try {
       previous = await call(evidence, attempt > 1, correction);
       const result = validateReport(JSON.parse(previous), evidence);
+      progress?.(2);
       const reviewed = await reviewDraft(evidence, result, attempt, call);
+      progress?.(3);
       const final = validateReport(
         isolateNumbers(completeCoverage(reviewed.report, evidence), evidence),
         evidence,

@@ -1,0 +1,441 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { Check, Gaps } from "../lib/agent";
+import type { Change } from "../lib/increment";
+import {
+  sources,
+  type Source,
+  type Scene,
+  type Materials,
+  type Evidence,
+} from "../lib/evidence";
+import type { Result } from "../lib/validator";
+import { s2Boundary } from "../lib/product";
+import { References, sections } from "./report";
+
+export type Update = {
+  materials: Materials;
+  result: Result;
+  changes: Change[];
+  added: string[];
+  source: Source;
+};
+type Task =
+  | { kind: "check"; text: string }
+  | { kind: "gaps" }
+  | { kind: "update"; source: Source; text: string };
+const empty = "模型未返回结果，请重试。";
+function describe(item: Change["after"]) {
+  if (!item) return "已从当前报告移除";
+  if ("field" in item)
+    return item.field + " · " + item.status + "　" + item.text;
+  if ("target" in item)
+    return [
+      item.text,
+      item.target,
+      item.time,
+      item.channel,
+      item.constraints,
+    ].join(" · ");
+  if ("type" in item) return item.type + "　" + item.text;
+  return item.text;
+}
+
+// Use verbatim clauses for the compact view. The disclosure retains both full entries.
+function preview(entry: NonNullable<Change["after"]>, old: boolean) {
+  if ("field" in entry) {
+    const former = entry.text.match(
+      /(?:原值|原记录|原为|旧值)[为是：: ]*["“「]([^"”」]+)["”」]/,
+    )?.[1];
+    const current = entry.text
+      .split(/[，。；]/)
+      .find((part) => /^(?:当前|现为|最新|调整为|更新为|改为|仅)/.test(part));
+    const excerpt = old
+      ? former
+      : current?.replace(
+          /^(?:当前|最新)[^，。；]{0,10}?(?:收窄为|调整为|更新为|改为|变更为)/,
+          "",
+        );
+    if (excerpt) return entry.field + "：" + excerpt;
+  }
+  return entry.text.split(/[；。]/)[0] || entry.text;
+}
+
+function ChangeLines({ item }: { item: Change }) {
+  const { before, after } = item;
+  let oldText = before ? preview(before, true) : "";
+  let newText = after ? preview(after, false) : "已从当前报告移除";
+  if (before && after && oldText === newText) {
+    const field = Object.keys(after).find(
+      (key) =>
+        key !== "refs" && Reflect.get(before, key) !== Reflect.get(after, key),
+    );
+    if (field) {
+      oldText = String(Reflect.get(before, field) ?? "—");
+      newText = String(Reflect.get(after, field) ?? "—");
+    }
+  }
+  const words = new Intl.Segmenter("zh", { granularity: "word" });
+  const previous = new Set(
+    Array.from(words.segment(oldText), (s) => s.segment),
+  );
+  const parts = Array.from(words.segment(newText));
+  const removedOnly =
+    before &&
+    !parts.some((part) => part.isWordLike && !previous.has(part.segment));
+  return (
+    <details className="diff">
+      <summary>
+        {before && <del>{oldText}</del>}
+        <span>
+          {parts.map(({ segment, isWordLike }, i) =>
+            isWordLike && (removedOnly || !previous.has(segment)) ? (
+              <strong key={i}>{segment}</strong>
+            ) : (
+              segment
+            ),
+          )}
+        </span>
+      </summary>
+      <div className="diffFull">
+        {before && <del>{describe(before)}</del>}
+        <p>{describe(after)}</p>
+      </div>
+    </details>
+  );
+}
+
+export default function Agent({
+  tab,
+  scene,
+  materials,
+  result,
+  evidence,
+  codeRef,
+  last,
+  onUpdate,
+}: {
+  tab: Task["kind"] | null;
+  scene: Scene;
+  materials: Materials;
+  result: Result;
+  evidence: Evidence[];
+  codeRef: RefObject<string>;
+  last: Update | null;
+  onUpdate: (update: Update) => void;
+}) {
+  const [text, setText] = useState("");
+  const [checks, setChecks] = useState<Check[]>([]);
+  const [source, setSource] = useState<Source>(last?.source ?? "微信");
+  const [addition, setAddition] = useState("");
+  const [gaps, setGaps] = useState<Gaps>();
+  const [pending, setPending] = useState<"check" | "update">();
+  const [errors, setErrors] = useState<Partial<Record<Task["kind"], string>>>(
+    {},
+  );
+  const [refresh, setRefresh] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  const index: Map<
+    string,
+    Pick<Evidence, "text" | "recordingHeader" | "context">
+  > = new Map(evidence.map((e) => [e.id, e]));
+  index.set("S2-能力边界", { text: s2Boundary, context: "产品说明" });
+  checks.forEach(({ original }, i) =>
+    index.set("待发-" + (i + 1), {
+      text: original,
+      context: "待检原句，仅供对照",
+    }),
+  );
+  const count = gaps ? gaps.customer.length + gaps.internal.length : undefined;
+  const risks = checks.reduce((n, c) => n + c.risks.length, 0);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    controller.current = abort;
+    const timer = setTimeout(async () => {
+      try {
+        const data = await request(
+          { kind: "gaps" },
+          scene,
+          materials,
+          result,
+          codeRef.current,
+          abort.signal,
+        );
+        if (!abort.signal.aborted) setGaps(data);
+      } catch (e) {
+        if (abort.signal.aborted) return;
+        if (e instanceof AccessError) setLocked(true);
+        setErrors((prev) => ({
+          ...prev,
+          gaps: e instanceof Error ? e.message : empty,
+        }));
+      }
+    }, 100);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [scene, materials, result, codeRef, refresh]);
+
+  async function submit(task: Exclude<Task, { kind: "gaps" }>) {
+    if (pending) return;
+    setPending(task.kind);
+    setErrors((prev) => ({ ...prev, [task.kind]: undefined }));
+    if (task.kind === "check") setChecks([]);
+    const signal = controller.current?.signal;
+    try {
+      const data = await request(
+        task,
+        scene,
+        materials,
+        result,
+        codeRef.current,
+        signal,
+      );
+      if (signal?.aborted) return;
+      if (task.kind === "check") setChecks(data.checks);
+      else onUpdate({ ...data, source: task.source });
+    } catch (e) {
+      if (e instanceof AccessError) setLocked(true);
+      setErrors((prev) => ({
+        ...prev,
+        [task.kind]: e instanceof Error ? e.message : empty,
+      }));
+    } finally {
+      setPending(undefined);
+    }
+  }
+  function reload() {
+    setErrors({});
+    setRefresh((v) => v + 1);
+  }
+  return (
+    <div className="agent" hidden={!tab}>
+      {tab && (
+        <div className="agentPanel">
+          {locked && (
+            <form
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                codeRef.current = String(
+                  new FormData(e.currentTarget).get("code") ?? "",
+                ).trim();
+                setLocked(false);
+                reload();
+              }}
+            >
+              <input
+                name="code"
+                type="password"
+                required
+                aria-label="重新输入访问码"
+                placeholder="重新输入访问码"
+              />
+              <button>验证</button>
+            </form>
+          )}
+          {tab === "check" && (
+            <>
+              <div className="line">
+                <h3>发送前检查</h3>
+                <small>逐句核对 · S2 能力与承诺</small>
+              </div>
+              <textarea
+                aria-label="待发话术"
+                maxLength={3000}
+                disabled={!!pending}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setChecks([]);
+                }}
+                placeholder="粘贴准备发给客户的微信或邮件…"
+              />
+              <div className="line">
+                <small>最多 40 句 · {text.length} / 3000 字</small>
+                <button
+                  className="primary"
+                  disabled={!!pending || !text.trim()}
+                  onClick={() => submit({ kind: "check", text })}
+                >
+                  {pending === "check" ? "正在逐句检查…" : "开始体检"}
+                </button>
+              </div>
+              {checks.length > 0 && (
+                <div
+                  role="status"
+                  className={risks ? "riskSummary" : "safeSummary"}
+                >
+                  {risks
+                    ? "发现 " + risks + " 处风险，建议修改后发送"
+                    : "可发送 · 未发现承诺风险"}
+                  <small>已核对 {checks.length} 句</small>
+                </div>
+              )}
+              {checks.map((row, i) => (
+                <div key={i} className="checkRow">
+                  <strong>原句 {i + 1}</strong>　{row.original}
+                  {!row.risks.length && <small>未发现风险</small>}
+                  {row.risks.map((risk, j) => (
+                    <div className="issue" key={j}>
+                      <b>{risk.type}</b> {risk.reason}
+                      <References
+                        refs={[
+                          ...new Set([
+                            ...risk.refs,
+                            ...row.refs.filter((id) => !id.startsWith("待发-")),
+                          ]),
+                        ]}
+                        index={index}
+                      />
+                      <p>
+                        <strong>建议改为</strong>　{risk.revision}
+                      </p>
+                    </div>
+                  ))}
+                  {!row.risks.length && (
+                    <References refs={row.refs} index={index} />
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+          {tab === "gaps" && (
+            <>
+              <div className="line">
+                <h3>待确认事项</h3>
+                <small>
+                  {count === undefined
+                    ? "根据当前报告整理"
+                    : "还有 " + count + " 项待确认"}
+                </small>
+              </div>
+              {!gaps && !errors.gaps && (
+                <p role="status">正在核对未确认事项…</p>
+              )}
+              {gaps && (
+                <div className="gapGrid">
+                  {(["customer", "internal"] as const).map((group) => (
+                    <div key={group}>
+                      <strong>
+                        {group === "customer"
+                          ? "该问客户的"
+                          : "该问内部的 · 研发 / 工程"}
+                      </strong>
+                      {gaps[group].length === 0 && (
+                        <small>暂无待确认事项</small>
+                      )}
+                      {gaps[group].map((item, i) => (
+                        <details className="gap" key={i}>
+                          <summary>
+                            <strong>{item.who}</strong>
+                            <span>{item.why}</span>
+                          </summary>
+                          <small>建议问法</small>
+                          {item.ask}
+                          <References refs={item.refs} index={index} />
+                        </details>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {tab === "update" && (
+            <>
+              <div className="line">
+                <h3>追加一条材料</h3>
+                <select
+                  aria-label="新材料来源"
+                  value={source}
+                  disabled={!!pending}
+                  onChange={(e) => setSource(e.target.value as Source)}
+                >
+                  {sources.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              <textarea
+                aria-label="新材料"
+                disabled={!!pending}
+                placeholder="粘贴一条新记录，保留时间和发言人…"
+                value={addition}
+                onChange={(e) => setAddition(e.target.value)}
+              />
+              <div className="line">
+                <small>仅更新受影响的结论</small>
+                <button
+                  className="primary"
+                  disabled={!!pending || !addition.trim()}
+                  onClick={() =>
+                    submit({ kind: "update", source, text: addition })
+                  }
+                >
+                  {pending === "update" ? "正在核对变更…" : "更新报告"}
+                </button>
+              </div>
+              {last && (
+                <>
+                  <div role="status" className="safeSummary">
+                    本次更新 {last.changes.length} 处<small>项目卡已核对</small>
+                  </div>
+                  <References refs={last.added} index={index} />
+                  {last.changes.map((item, i) => (
+                    <div className="change" key={i}>
+                      <strong>
+                        <b data-op={item.op}>{item.op}</b>
+                        {sections[item.section]}
+                      </strong>
+                      <ChangeLines item={item} />
+                      <References refs={item.refs} index={index} />
+                    </div>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+          {errors[tab] && (
+            <p role="alert">
+              {errors[tab]}
+              {tab === "gaps" && !locked && (
+                <button onClick={reload}>重试</button>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+class AccessError extends Error {}
+async function request(
+  task: Task,
+  scene: Scene,
+  materials: Materials,
+  result: Result,
+  code: string,
+  signal?: AbortSignal,
+) {
+  const response = await fetch("/api/agent", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(code ? { Authorization: "Bearer " + encodeURIComponent(code) } : {}),
+    },
+    body: JSON.stringify({
+      context: { scene, materials },
+      report: result.report,
+      task,
+    }),
+    signal,
+  });
+  if (response.status === 403)
+    throw new AccessError("访问码已失效，请重新输入。");
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || empty);
+  return data;
+}
