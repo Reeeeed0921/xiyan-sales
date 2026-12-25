@@ -1,0 +1,6 @@
+.env*
+docs/
+测试/
+tests/
+AGENTS.md
+*.tsbuildinfo

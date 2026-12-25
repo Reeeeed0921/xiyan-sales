@@ -55,12 +55,12 @@ export default function ReportView({
             return (
               <article key={j}>
                 {warning && (
-                  <b className="tag">
+                  <b className="warning">
                     引用存疑 · 未匹配 {warning.missing.join("、")}
                   </b>
                 )}
                 {"type" in item && (
-                  <b className="tag">
+                  <b className="tag" data-kind={item.type}>
                     {"role" in item && item.role ? item.role + " · " : ""}
                     {item.type}
                   </b>
@@ -68,7 +68,11 @@ export default function ReportView({
                 {"field" in item && (
                   <>
                     <strong>{item.field}</strong>{" "}
-                    <b className="tag">{item.status}</b>
+                    {!(mock && item.status === "存疑") && (
+                      <b className="tag" data-kind={item.status}>
+                        {item.status}
+                      </b>
+                    )}
                   </>
                 )}
                 {item.text}

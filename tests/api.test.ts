@@ -10,6 +10,7 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
   const marker = randomUUID();
   process.env = {
     ...previous,
+    REPORT_ACCESS_CODE: "test-code",
     LLM_API_KEY: marker,
     LLM_BASE_URL: "https://example.invalid/v4/",
     LLM_MODEL: "glm-5.3-flash",
@@ -69,7 +70,10 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
   const response = await POST(
     new Request("http://localhost/api/report", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        Authorization: "Bearer test-code",
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ scene: "X", materials }),
     }),
   );
@@ -86,7 +90,11 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
 test("上游错误仅返回状态和脱敏后的 code、message，日志同样脱敏", async (t) => {
   const previous = process.env;
   const marker = randomUUID();
-  process.env = { ...previous, LLM_API_KEY: marker };
+  process.env = {
+    ...previous,
+    REPORT_ACCESS_CODE: "test-code",
+    LLM_API_KEY: marker,
+  };
   t.after(() => {
     process.env = previous;
   });
@@ -107,7 +115,10 @@ test("上游错误仅返回状态和脱敏后的 code、message，日志同样�
   const res = await POST(
     new Request("http://localhost/api/report", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        Authorization: "Bearer test-code",
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
         scene: "X",
         materials: { ...scenes.X, 随记: "测试" },
@@ -124,4 +135,32 @@ test("上游错误仅返回状态和脱敏后的 code、message，日志同样�
     message: "参数不支持 [REDACTED]",
   });
   assert.deepEqual(logs[0], ["模型请求失败", data.upstream]);
+});
+
+test("未设置访问码、缺码和错码均在调用模型前拒绝", async (t) => {
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    LLM_API_KEY: randomUUID(),
+    REPORT_ACCESS_CODE: "",
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const upstream = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({}),
+  );
+  const send = (authorization = "") =>
+    POST(
+      new Request("http://localhost/api/report", {
+        method: "POST",
+        headers: { authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({ scene: "A", materials: scenes.A }),
+      }),
+    );
+  assert.equal((await send()).status, 503);
+  process.env.REPORT_ACCESS_CODE = "test-code";
+  assert.equal((await send()).status, 403);
+  assert.equal((await send("Bearer test-fake")).status, 403);
+  assert.equal(upstream.mock.callCount(), 0);
 });

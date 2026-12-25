@@ -63,3 +63,13 @@ test("Mock 的标识和测试项提示保持原样", () => {
   );
   assert.doesNotMatch(html, /渠道　需先确认/);
 });
+
+test("仅 Mock 隐藏对账存疑标签，保留条目与证据", () => {
+  const evidence = splitEvidence("A", scenes.A);
+  const result = mockReport(evidence);
+  const render = (mock: boolean) =>
+    renderToStaticMarkup(createElement(ReportView, { result, evidence, mock }));
+  assert.doesNotMatch(render(true), /data-kind="存疑"/);
+  assert.match(render(false), /data-kind="存疑"/);
+  assert.ok(render(true).includes(result.report.audit[0].refs[0]));
+});

@@ -1,6 +1,9 @@
+import { timingSafeEqual } from "node:crypto";
 import { splitEvidence } from "../../../lib/evidence";
 import { analyze, AnalysisError, configured } from "../../../lib/model";
 import { requestSchema } from "../../../lib/schema";
+
+export const maxDuration = 300;
 
 export function GET() {
   return Response.json({ configured: configured() });
@@ -10,6 +13,15 @@ function fail(error: string, status: number) {
 }
 export async function POST(request: Request) {
   if (!configured()) return fail("未配置 API Key", 503);
+  const code = process.env.REPORT_ACCESS_CODE?.trim();
+  if (!code) return fail("服务端尚未配置访问码", 503);
+  const expected = Buffer.from("Bearer " + encodeURIComponent(code));
+  const supplied = Buffer.from(request.headers.get("authorization") ?? "");
+  if (
+    expected.length !== supplied.length ||
+    !timingSafeEqual(expected, supplied)
+  )
+    return fail("访问码不正确，请重新输入。", 403);
   if (!request.headers.get("content-type")?.includes("application/json"))
     return fail("请提交 JSON", 415);
   const parsed = requestSchema.safeParse(

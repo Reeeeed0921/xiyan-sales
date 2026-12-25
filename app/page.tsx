@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { scenes } from "../data/scenes";
 import {
   sceneIds,
@@ -24,17 +24,18 @@ const sourceLabels = {
   随记: "销售随记",
   微信: "微信记录",
 };
-const initial = mockReport(splitEvidence("A", scenes.A));
 export default function Home() {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [statusError, setStatusError] = useState(false);
-  const [mock, setMock] = useState(true);
+  const [mock, setMock] = useState(false);
+  const accessDialog = useRef<HTMLDialogElement>(null);
+  const [accessError, setAccessError] = useState("");
   const [scene, setScene] = useState<Scene>("A");
   const [source, setSource] = useState<Source>("项目卡");
   const [drafts, setDrafts] = useState(scenes);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<Result | null>(initial);
+  const [result, setResult] = useState<Result | null>(null);
   const materials = drafts[scene];
   const evidence = splitEvidence(scene, materials);
   const size = Object.values(materials).join("").length;
@@ -50,11 +51,17 @@ export default function Home() {
     setResult(null);
     setError("");
   }
-  async function generate() {
-    clear();
+  async function generate(code = "") {
+    setError("");
     if (!evidence.length) return setError("请先粘贴项目卡或任意一类材料。");
     if (size > 40000 || evidence.length > 600)
       return setError("请将材料控制在 40000 字、600 段以内。");
+    if (!mock && !code) {
+      setAccessError("");
+      accessDialog.current?.showModal();
+      return;
+    }
+    clear();
     setBusy(true);
     try {
       if (mock) {
@@ -63,10 +70,18 @@ export default function Home() {
       }
       const response = await fetch("/api/report", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + encodeURIComponent(code),
+        },
         body: JSON.stringify({ scene, materials }),
       });
       const payload = await response.json();
+      if (response.status === 403) {
+        setAccessError(payload.error);
+        accessDialog.current?.showModal();
+        return;
+      }
       if (!response.ok) {
         setError(
           payload.upstream
@@ -94,13 +109,19 @@ export default function Home() {
               fill="none"
               aria-hidden
             >
-              <circle cx="18" cy="18" r="16" stroke="#74e3d0" strokeWidth="2" />
+              <circle
+                cx="18"
+                cy="18"
+                r="16"
+                stroke="currentColor"
+                strokeWidth="2"
+              />
               <path
                 d="M3 17Q10 11 18 17T33 17M5 23Q10 18 18 23T31 23"
-                stroke="#74e3d0"
+                stroke="currentColor"
                 strokeWidth="2.5"
               />
-              <circle cx="21" cy="10" r="3" fill="#fff" />
+              <circle cx="21" cy="10" r="3" fill="currentColor" />
             </svg>
             汐眼 <span>销售助手</span>
           </div>
@@ -121,16 +142,6 @@ export default function Home() {
           <div className="switch">
             <button
               disabled={busy}
-              aria-pressed={mock}
-              onClick={() => {
-                if (!mock) clear();
-                setMock(true);
-              }}
-            >
-              Mock 演示
-            </button>
-            <button
-              disabled={!configured || busy}
               aria-pressed={!mock}
               onClick={() => {
                 if (mock) clear();
@@ -138,6 +149,16 @@ export default function Home() {
               }}
             >
               模型分析
+            </button>
+            <button
+              disabled={busy}
+              aria-pressed={mock}
+              onClick={() => {
+                if (!mock) clear();
+                setMock(true);
+              }}
+            >
+              Mock 演示
             </button>
           </div>
         </div>
@@ -214,7 +235,11 @@ export default function Home() {
                 </button>
               )}
             </div>
-            <button className="run" disabled={busy} onClick={generate}>
+            <button
+              className="run"
+              disabled={busy || (!mock && !configured)}
+              onClick={() => generate()}
+            >
               {busy
                 ? "正在分析材料…"
                 : mock
@@ -222,10 +247,54 @@ export default function Home() {
                   : "生成分析报告"}{" "}
               <span>→</span>
             </button>
+            <dialog
+              ref={accessDialog}
+              aria-labelledby="access-title"
+              onClose={(event) =>
+                event.currentTarget.querySelector("form")?.reset()
+              }
+            >
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const code = String(
+                    new FormData(event.currentTarget).get("code") ?? "",
+                  ).trim();
+                  if (!code) return setAccessError("请输入访问码");
+                  accessDialog.current?.close();
+                  void generate(code);
+                }}
+              >
+                <h2 id="access-title">输入访问码</h2>
+                <input
+                  aria-label="访问码"
+                  name="code"
+                  type="password"
+                  required
+                  autoComplete="off"
+                  autoFocus
+                  placeholder="访问码"
+                />
+                {accessError && <p role="alert">{accessError}</p>}
+                <div className="line">
+                  <button
+                    type="button"
+                    onClick={() => accessDialog.current?.close()}
+                  >
+                    取消
+                  </button>
+                  <button className="run" type="submit">
+                    开始分析
+                  </button>
+                </div>
+              </form>
+            </dialog>
             <small className="hint">
               {mock
                 ? "仅在本页处理，刷新后编辑内容会丢失。"
-                : "生成时会将本项目全部材料发送至模型服务。"}
+                : configured === false || statusError
+                  ? "模型暂不可用，可切换至 Mock 演示。"
+                  : "生成时会将本项目全部材料发送至模型服务。"}
             </small>
           </aside>
           <div className="paper" aria-busy={busy}>
@@ -236,7 +305,10 @@ export default function Home() {
             {error && (
               <p role="alert">
                 {error}{" "}
-                <button disabled={busy} onClick={generate}>
+                <button
+                  disabled={busy || (!mock && !configured)}
+                  onClick={() => generate()}
+                >
                   重新生成
                 </button>
               </p>
