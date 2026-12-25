@@ -1,5 +1,7 @@
 # 汐眼 · 拜访工作台
 
+[本地启动](#本地启动) · [LLM 接入说明](#llm-接入说明) · [评测结果](#评测结果) · [Vercel 部署](#vercel)
+
 ## 问题
 
 水下机器人销售拜访后，客户的原话、销售的判断和旧项目卡常常互相矛盾。例如，实验室年度预算可能被记成采购单价，水池演示也可能被误写成现场能力。销售需要知道哪些内容可更新、哪些承诺还要确认，以及谁应在何时跟进。
@@ -26,23 +28,43 @@ Next.js App Router + React 工作台 → Node.js 路由 `POST /api/report` → �
 
 ## 本地启动
 
-使用 Node.js 22 和 npm，在仓库根目录运行以下命令。仅使用 Mock 时可跳过环境配置。运行模型时可在根目录新建 .env.local，按下表设置四项，建议使用 glm-5.3-flash。
+使用 Node.js 22 和 npm，在仓库根目录执行以下命令。要运行真实分析，先按 [LLM 接入说明](#llm-接入说明) 配置环境变量。仅体验 Mock 可跳过配置。
 
 ```sh
 npm ci
 npm run dev
 ```
 
-打开 [本地工作台](http://localhost:3000)。不配置密钥也可直接试用。默认打开「模型分析」，点击「生成分析报告」即可分析。无需访问码即可切换到「Mock 演示」并点击「生成 Mock 报告」。粘贴新材料时可分别填写各栏，混合文本也可只填销售随记。各项目草稿只保留在当前页面内存里，刷新即丢失。
+打开 [本地工作台](http://localhost:3000)。没有模型密钥时，切换到「Mock 演示」，点击「生成 Mock 报告」即可查看五节报告和引用原文。若端口被占用，请使用终端显示的地址。
 
-| 服务端环境变量 | 默认值 | 用途 |
-| --- | --- | --- |
-| LLM_BASE_URL | https://open.bigmodel.cn/api/paas/v4 | OpenAI 兼容基址，服务端追加 /chat/completions |
-| LLM_MODEL | glm-4.7-flash | 模型标识 |
-| LLM_API_KEY | 空 | 仅服务端读取。缺失时显示「未配置 API Key」，禁用模型生成按钮 |
-| REPORT_ACCESS_CODE | 空 | 可选。留空公开模型调用，设置后每次生成均须验证 |
+## LLM 接入说明
 
-本地开发修改 .env.local 后重启。生产环境在启动时注入变量。切换至「模型分析」并点击生成才会把当前项目材料交给配置的模型服务。状态接口仅检查密钥和访问码是否存在，无法确认额度与有效性。请勿提交密钥或将其设为 NEXT_PUBLIC 变量。
+线上部署与四场评测使用智谱 **`glm-5.3-flash`**，通过 OpenAI 兼容的 Chat Completions 接口生成结构化报告。要复现评测配置，请显式设置 `LLM_MODEL=glm-5.3-flash`。省略该变量时，[模型调用代码](lib/model.ts) 会回退到 `glm-4.7-flash`。
+
+### 本地配置
+
+在仓库根目录新建或编辑 `.env.local`，保留已有配置。将自己的智谱 API Key 填在第三行等号后，保存后启动或重启开发服务。
+
+```dotenv
+LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+LLM_MODEL=glm-5.3-flash
+LLM_API_KEY=
+REPORT_ACCESS_CODE=
+```
+
+- `LLM_BASE_URL` 填服务基址。服务端自动追加 `/chat/completions`，无需重复填写路径。
+- `LLM_API_KEY` 仅由服务端读取。留空时，工作台禁用真实分析，Mock 仍可使用。
+- `REPORT_ACCESS_CODE` 是可选的评审访问码。留空时，**任何访客都能调用模型并消耗你的额度**。如需限制访问，请设置独立于 API Key 的访问码。评审只需在点击生成时输入访问码。
+
+### Vercel 配置
+
+进入项目的 **Settings → Environment Variables**，选择 **Production**，逐项添加上面的变量。公开体验可省略 `REPORT_ACCESS_CODE`。将密钥和访问码标记为 Sensitive，保存后重新部署。不要提交 `.env.local`，也不要给密钥或访问码添加 `NEXT_PUBLIC_` 前缀。
+
+### 调用与验证
+
+1. 打开 [本地状态接口](http://localhost:3000/api/report) 或访问部署域名下的 `/api/report`。`configured` 表示是否已配置模型密钥，`requiresCode` 表示是否要求访问码。此检查不调用模型，也无法验证密钥有效性或剩余额度。
+2. 在「模型分析」中选择内置示例，点击「生成分析报告」。浏览器将当前项目的四类材料发给 [服务端路由](app/api/report/route.ts)。服务端将材料切分为带编号的证据，再调用智谱。请只提交允许发送给模型服务的材料。
+3. 报告生成后，确认五节内容均可查看，点击证据编号核对原文。一次生成可能包含结构重试和局部复核，合计最多调用模型三次。若出现上游错误，请检查密钥、账户额度及模型访问权限。
 
 ## 架构细节
 
@@ -87,7 +109,7 @@ HOSTNAME=127.0.0.1 PORT=3000 node --env-file=.env.local .next/standalone/server.
 ## Vercel
 
 1. 将源码推送到自己的 GitHub 仓库，在 Vercel 导入，选择仓库根目录和 Next.js，使用 Node 22、npm ci 和 npm run build，保留框架默认输出目录。
-2. 在 Production 设置上述四项变量，模型选 glm-5.3-flash，演示可省略密钥。部署后检查首页、/api/report 和一次完整生成。修改变量后重新部署。
+2. 按 [Vercel 配置](#vercel-配置) 设置生产变量，部署后按 [调用与验证](#调用与验证) 检查一次完整生成。
 3. 对照平台函数时限和实际模型耗时，尤其是重试路径。模型路由设为 300 秒。用未登录窗口检查作品，仓库保持私有。
 
 ## Docker 与 Sealos
@@ -109,4 +131,4 @@ docker build --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:22-bookwo
 docker buildx build --platform linux/amd64 -t registry.example.com/team/xiyan-sales:v1 --push .
 ```
 
-在 Sealos 应用管理中新建镜像部署，填入推送的镜像地址，使用镜像默认启动命令，开放容器 HTTP 3000 端口。在应用管理的环境变量中注入上述四个变量（LLM_MODEL 选 glm-5.3-flash），配置公网域名和 HTTPS。用 /api/report 检查服务存活，再从公网验证编辑、生成和引用展开。
+在 Sealos 应用管理中新建镜像部署，填入推送的镜像地址，使用镜像默认启动命令，开放容器 HTTP 3000 端口。在应用管理的环境变量中按 [LLM 接入说明](#llm-接入说明) 注入所需变量，配置公网域名和 HTTPS。用 /api/report 检查服务存活，再从公网验证编辑、生成和引用展开。
