@@ -1,3 +1,4 @@
+import { checklist, isolateNumbers, completeCoverage } from "./checklist";
 import { ZodError } from "zod";
 import type { Evidence } from "./evidence";
 import { reviewItems, applyReview } from "./review";
@@ -87,7 +88,11 @@ async function complete(
       messages: [
         {
           role: "system",
-          content: items ? reviewPrompt : systemPrompt,
+          content: items
+            ? reviewPrompt
+            : systemPrompt +
+              "\n生成前核对清单（证据索引）" +
+              JSON.stringify(checklist(evidence)),
         },
         {
           role: "user",
@@ -120,7 +125,16 @@ export async function analyze(evidence: Evidence[], call = complete) {
     try {
       previous = await call(evidence, attempt > 1, correction);
       const result = validateReport(JSON.parse(previous), evidence);
-      return reviewDraft(evidence, result, attempt, call);
+      const reviewed = await reviewDraft(evidence, result, attempt, call);
+      const final = validateReport(
+        isolateNumbers(completeCoverage(reviewed.report, evidence), evidence),
+        evidence,
+      );
+      return {
+        ...reviewed,
+        ...final,
+        removed: reviewed.removed + final.removed,
+      };
     } catch (error) {
       if (error instanceof Error && error.name === "TimeoutError")
         throw new AnalysisError("等待模型响应超时，请稍后重试。");

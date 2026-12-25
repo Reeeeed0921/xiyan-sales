@@ -7,6 +7,7 @@ export interface Result {
   report: Report;
   review?: "failed" | "completed";
   removed: number;
+  removedInterference?: number;
   warnings: { section: keyof Report; index: number; missing: string[] }[];
 }
 
@@ -42,6 +43,15 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
     questions: clean(data.questions),
     actions: clean(data.actions),
   };
+  const excluded = new Set(
+    report.questions.flatMap((q) => ("reason" in q ? q.refs : [])),
+  );
+  const actionCount = report.actions.length;
+  report.actions = report.actions.filter((action) =>
+    action.refs.some((id) => !excluded.has(id)),
+  );
+  const removedInterference = actionCount - report.actions.length;
+  removed += removedInterference;
   for (const section of Object.keys(report) as (keyof Report)[]) {
     report[section].forEach((entry, index) => {
       const missing = unsupported(
@@ -53,5 +63,10 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
       if (missing.length) warnings.push({ section, index, missing });
     });
   }
-  return { report, removed, warnings };
+  return {
+    report,
+    removed,
+    warnings,
+    ...(removedInterference ? { removedInterference } : {}),
+  };
 }

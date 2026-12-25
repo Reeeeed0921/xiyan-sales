@@ -64,6 +64,8 @@ export function applyReview(
     Object.assign(row, patch);
   }
   const checked = validateReport(draft, evidence);
+  // Filtering an action shifts warning indexes. Never apply such a patch to the original positions.
+  if (checked.removed) return result;
   for (const w of checked.warnings) {
     if (
       !result.warnings.some(
@@ -79,5 +81,9 @@ export function applyReview(
       );
     }
   }
-  return { ...validateReport(draft, evidence), removed: result.removed };
+  return {
+    ...result,
+    ...validateReport(draft, evidence),
+    removed: result.removed,
+  };
 }

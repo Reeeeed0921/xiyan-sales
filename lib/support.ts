@@ -74,6 +74,10 @@ function numbers(text: string) {
   return text.match(tokens) ?? [];
 }
 
+export function numericTokens(text: string) {
+  return numbers(normalize(text));
+}
+
 // Only check an explicit date-weekday pair. Never assume the machine's year.
 function calendar(text: string, year?: number) {
   const issues: string[] = [];

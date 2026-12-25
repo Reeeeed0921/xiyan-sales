@@ -24,7 +24,14 @@ export default function ReportView({
         {mock
           ? "Mock 演示 · 仅摘录原文展示结构，未调用模型。"
           : "模型分析 · 请对照原文复核。"}
-        已剔除 {result.removed} 条无有效引用的结论
+        {result.removedInterference ? (
+          <>
+            已剔除 {result.removed} 条结论，其中 {result.removedInterference}{" "}
+            条动作仅引用疑似串扰证据
+          </>
+        ) : (
+          <>已剔除 {result.removed} 条无有效引用的结论</>
+        )}
         {mock ? "（含 1 条测试项）" : "。"}
         {result.review === "failed" &&
           " 补充复核未完成，已保留初稿，请核对引用或重新生成。"}
