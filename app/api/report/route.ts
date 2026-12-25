@@ -21,6 +21,12 @@ export async function POST(request: Request) {
   try {
     return Response.json(await analyze(evidence));
   } catch (error) {
+    if (error instanceof AnalysisError && error.upstream) {
+      return Response.json(
+        { error: error.message, upstream: error.upstream },
+        { status: 502 },
+      );
+    }
     return fail(
       error instanceof AnalysisError
         ? error.message
