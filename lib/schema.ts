@@ -18,7 +18,8 @@ export const reportSchema = z.strictObject({
   needs: z.array(claim),
   facts: z.array(
     claim.extend({
-      type: z.enum(["客户原话", "销售推测", "未确认", "互相冲突"]),
+      type: z.enum(["客户原话", "销售推测", "未确认", "互相冲突", "沟通记录"]),
+      role: z.enum(["客户", "销售", "内部同事", "第三方", "未确认"]).optional(),
     }),
   ),
   audit: z.array(

@@ -10,7 +10,7 @@ import { scenes } from "../data/scenes";
 
 const evidence = splitEvidence("X", {
   ...scenes.X,
-  随记: "收件人是吴工。\n另一家客户问样品。",
+  随记: "收件人是吴工。\n另一家客户问样品。\n王经理在其他项目。",
 });
 test("固定五节展示，串扰理由和存疑数量就地显示", () => {
   const result = validateReport(

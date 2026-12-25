@@ -71,7 +71,7 @@ test("JSON 异常后第二次恢复", async () => {
   assert.deepEqual(result.report, report);
   assert.deepEqual(calls, [false, true]);
 });
-test("枚举无效只重试一次，拒绝返回结果", async () => {
+test("枚举无效只重试两次，拒绝返回结果", async () => {
   let count = 0;
   await assert.rejects(
     analyze(ev, async () => {
@@ -81,9 +81,9 @@ test("枚举无效只重试一次，拒绝返回结果", async () => {
         facts: [{ text: "x", type: "猜测" }],
       });
     }),
-    /已重试一次/,
+    /已自动重试两次/,
   );
-  assert.equal(count, 2);
+  assert.equal(count, 3);
 });
 test("拒绝空输入或超长输入", () => {
   for (const text of ["  ", "文".repeat(40001)])

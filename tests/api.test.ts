@@ -41,7 +41,20 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
     assert.equal(body.reasoning_effort, "low");
     assert.equal(body.response_format.type, "json_object");
     assert.match(body.messages[0].content, /不能自主巡航/);
-    assert.deepEqual(JSON.parse(body.messages[1].content), evidence);
+    assert.equal(body.temperature, 0.2);
+    assert.deepEqual(
+      JSON.parse(body.messages[1].content),
+      evidence.map(({ id, source, context, clean }) => ({
+        id,
+        source,
+        context,
+        text: clean,
+      })),
+    );
+    if (calls === 2) {
+      assert.equal(body.messages[2].content, "{}");
+      assert.match(body.messages[3].content, /needs/);
+    }
     return Response.json({
       choices: [
         {
@@ -64,6 +77,7 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
   assert.equal(calls, 2);
   assert.deepEqual(await response.json(), {
     report: { ...modelReport, needs: [good] },
+    attempts: 2,
     removed: 1,
     warnings: [],
   });

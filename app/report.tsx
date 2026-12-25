@@ -26,6 +26,8 @@ export default function ReportView({
           : "模型分析 · 请对照原文复核。"}
         已剔除 {result.removed} 条无有效引用的结论
         {mock ? "（含 1 条测试项）" : "。"}
+        {result.review === "failed" &&
+          " 补充复核未完成，已保留初稿，请核对引用或重新生成。"}
         {result.warnings.length > 0 && (
           <> 引用存疑 {result.warnings.length} 条，请核对原文。</>
         )}
@@ -50,7 +52,12 @@ export default function ReportView({
                     引用存疑 · 未匹配 {warning.missing.join("、")}
                   </b>
                 )}
-                {"type" in item && <b className="tag">{item.type}</b>}
+                {"type" in item && (
+                  <b className="tag">
+                    {"role" in item && item.role ? item.role + " · " : ""}
+                    {item.type}
+                  </b>
+                )}
                 {"field" in item && (
                   <>
                     <strong>{item.field}</strong>{" "}
@@ -78,6 +85,9 @@ export default function ReportView({
                       <details key={id}>
                         <summary>{id}</summary>
                         <blockquote>
+                          {source?.recordingHeader && (
+                            <small>{source.recordingHeader}</small>
+                          )}
                           {source?.context && <small>{source.context}</small>}
                           {source?.text}
                         </blockquote>

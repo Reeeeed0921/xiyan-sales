@@ -1,7 +1,8 @@
 import { ZodError } from "zod";
 import type { Evidence } from "./evidence";
-import { systemPrompt } from "./prompt";
-import { validateReport } from "./validator";
+import { reviewItems, applyReview } from "./review";
+import { reviewPrompt, systemPrompt } from "./prompt";
+import { validateReport, type Result } from "./validator";
 
 interface UpstreamError {
   status: number;
@@ -50,11 +51,24 @@ export function configured() {
   return Boolean(process.env.LLM_API_KEY?.trim());
 }
 
-async function complete(evidence: Evidence[], retry: boolean): Promise<string> {
+interface Correction {
+  previous: string;
+  issues: string;
+}
+async function complete(
+  evidence: Evidence[],
+  retry: boolean,
+  correction?: Correction,
+  items?: ReturnType<typeof reviewItems>,
+): Promise<string> {
   const base = (
     process.env.LLM_BASE_URL || "https://open.bigmodel.cn/api/paas/v4"
   ).replace(/\/+$/, "");
   const model = process.env.LLM_MODEL?.trim() || "glm-4.7-flash";
+  const rows = evidence.map(({ text, clean, ...meta }) => ({
+    ...meta,
+    text: clean || text,
+  }));
   const response = await fetch(base + "/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(model === "glm-5.3-flash" ? 240_000 : 90_000),
@@ -65,6 +79,7 @@ async function complete(evidence: Evidence[], retry: boolean): Promise<string> {
     },
     body: JSON.stringify({
       model,
+      temperature: 0.2,
       response_format: { type: "json_object" },
       // GLM-5.3 Flash rejects disabled thinking (upstream code 1210).
       ...(model === "glm-5.3-flash" ? { reasoning_effort: "low" } : {}),
@@ -72,13 +87,23 @@ async function complete(evidence: Evidence[], retry: boolean): Promise<string> {
       messages: [
         {
           role: "system",
-          content:
-            systemPrompt +
-            (retry
-              ? "\n前一次格式错误，请核对所有字段名、枚举和数组，返回完整 JSON。"
-              : ""),
+          content: items ? reviewPrompt : systemPrompt,
         },
-        { role: "user", content: JSON.stringify(evidence) },
+        {
+          role: "user",
+          content: JSON.stringify(items ? { evidence: rows, items } : rows),
+        },
+        ...(retry && correction
+          ? [
+              { role: "assistant", content: correction.previous },
+              {
+                role: "user",
+                content:
+                  "上次输出校验失败。仅修复下列结构问题，保留有依据的事实。返回完整五个数组的 JSON 对象，不要代码围栏。错误详情：" +
+                  correction.issues,
+              },
+            ]
+          : []),
       ],
     }),
   });
@@ -89,18 +114,57 @@ async function complete(evidence: Evidence[], retry: boolean): Promise<string> {
 }
 
 export async function analyze(evidence: Evidence[], call = complete) {
-  for (const retry of [false, true]) {
+  let correction: Correction | undefined;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let previous = "";
     try {
-      return validateReport(JSON.parse(await call(evidence, retry)), evidence);
+      previous = await call(evidence, attempt > 1, correction);
+      const result = validateReport(JSON.parse(previous), evidence);
+      return reviewDraft(evidence, result, attempt, call);
     } catch (error) {
-      if (error instanceof Error && error.name === "TimeoutError") {
+      if (error instanceof Error && error.name === "TimeoutError")
         throw new AnalysisError("等待模型响应超时，请稍后重试。");
-      }
-      if (!(error instanceof SyntaxError || error instanceof ZodError))
+      if (!(error instanceof ZodError || error instanceof SyntaxError))
         throw error;
+      const issues =
+        error instanceof ZodError
+          ? error.issues
+              .slice(0, 15)
+              .map(
+                (issue) =>
+                  issue.path.join(".") +
+                  " " +
+                  issue.message +
+                  (issue.code === "invalid_union"
+                    ? JSON.stringify(issue.errors)
+                    : ""),
+              )
+              .join("\n")
+          : error.message;
+      correction = { previous, issues: issues.slice(0, 3000) };
     }
   }
   throw new AnalysisError(
-    "模型输出未通过 JSON 结构校验，已重试一次。请重新生成。",
+    "报告格式暂时不符合要求，已自动重试两次。请点击重新生成。",
   );
+}
+
+export async function reviewDraft(
+  evidence: Evidence[],
+  result: Result,
+  attempt: number,
+  call = complete,
+) {
+  const items = reviewItems(result);
+  if (attempt === 3 || !items.length) return { ...result, attempts: attempt };
+  try {
+    const raw = await call(evidence, false, undefined, items);
+    return {
+      ...applyReview(result, evidence, JSON.parse(raw)),
+      attempts: attempt,
+      review: "completed",
+    };
+  } catch {
+    return { ...result, attempts: attempt, review: "failed" };
+  }
 }

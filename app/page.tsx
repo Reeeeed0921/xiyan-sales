@@ -68,7 +68,11 @@ export default function Home() {
       });
       const payload = await response.json();
       if (!response.ok) {
-        setError(payload.error || "生成失败，请重试。");
+        setError(
+          payload.upstream
+            ? "模型服务暂时不可用，请稍后重新生成。"
+            : payload.error || "生成失败，请重试。",
+        );
         return;
       }
       setResult(payload);
@@ -229,7 +233,14 @@ export default function Home() {
               <h2>跟进报告</h2>
               <small>点击证据编号查看原文</small>
             </div>
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <p role="alert">
+                {error}{" "}
+                <button disabled={busy} onClick={generate}>
+                  重新生成
+                </button>
+              </p>
+            )}
             {busy ? (
               <p role="status">正在核对材料与证据，请稍候…</p>
             ) : result ? (

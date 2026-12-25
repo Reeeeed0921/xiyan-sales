@@ -1,9 +1,11 @@
 import type { Evidence } from "./evidence";
 import { reportSchema, type Claim, type Report } from "./schema";
-import { unsupported } from "./support";
+import { nameChecker } from "./people";
+import { calendarYear, unsupported } from "./support";
 
 export interface Result {
   report: Report;
+  review?: "failed" | "completed";
   removed: number;
   warnings: { section: keyof Report; index: number; missing: string[] }[];
 }
@@ -11,11 +13,23 @@ export interface Result {
 export function validateReport(raw: unknown, evidence: Evidence[]): Result {
   const data = reportSchema.parse(raw);
   const byId = new Map(evidence.map((e) => [e.id, e]));
+  const checkNames = nameChecker(evidence),
+    year = calendarYear(evidence);
   const warnings: Result["warnings"] = [];
   let removed = 0;
   function clean<T extends Claim>(items: T[]): T[] {
     return items.flatMap((item) => {
-      const refs = [...new Set(item.refs.filter((id) => byId.has(id)))];
+      // Keep explicit inline citations clickable. Never search for an ID by matching a claim's values.
+      const inline = Object.values(item).flatMap((value) =>
+        typeof value === "string"
+          ? (value.match(
+              /(?<![A-Za-z0-9-])[A-Z]-(?:录音|项目卡|微信|随记)-[0-9]{2,}(?![A-Za-z0-9-])/g,
+            ) ?? [])
+          : [],
+      );
+      const refs = [
+        ...new Set([...item.refs, ...inline].filter((id) => byId.has(id))),
+      ];
       if (refs.length) return [{ ...item, refs }];
       removed++;
       return [];
@@ -33,6 +47,8 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
       const missing = unsupported(
         entry,
         entry.refs.map((id) => byId.get(id)!),
+        checkNames,
+        year,
       );
       if (missing.length) warnings.push({ section, index, missing });
     });
