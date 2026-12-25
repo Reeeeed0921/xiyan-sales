@@ -28,6 +28,7 @@ export default function Home() {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [mock, setMock] = useState(false);
+  const [requiresCode, setRequiresCode] = useState(true);
   const accessDialog = useRef<HTMLDialogElement>(null);
   const [accessError, setAccessError] = useState("");
   const [scene, setScene] = useState<Scene>("A");
@@ -43,7 +44,9 @@ export default function Home() {
     fetch("/api/report")
       .then(async (res) => {
         if (!res.ok) throw Error();
-        setConfigured((await res.json()).configured);
+        const status = await res.json();
+        setRequiresCode(status.requiresCode);
+        setConfigured(status.configured);
       })
       .catch(() => setStatusError(true));
   }, []);
@@ -56,7 +59,7 @@ export default function Home() {
     if (!evidence.length) return setError("请先粘贴项目卡或任意一类材料。");
     if (size > 40000 || evidence.length > 600)
       return setError("请将材料控制在 40000 字、600 段以内。");
-    if (!mock && !code) {
+    if (!mock && requiresCode && !code) {
       setAccessError("");
       accessDialog.current?.showModal();
       return;
@@ -72,7 +75,9 @@ export default function Home() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer " + encodeURIComponent(code),
+          ...(code
+            ? { Authorization: "Bearer " + encodeURIComponent(code) }
+            : {}),
         },
         body: JSON.stringify({ scene, materials }),
       });

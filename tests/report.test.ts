@@ -101,7 +101,10 @@ test("缺少密钥时状态接口只返回布尔值，POST 明确拒绝", async 
   const previous = process.env.LLM_API_KEY;
   try {
     delete process.env.LLM_API_KEY;
-    assert.deepEqual(await GET().json(), { configured: false });
+    assert.deepEqual(await GET().json(), {
+      configured: false,
+      requiresCode: Boolean(process.env.REPORT_ACCESS_CODE?.trim()),
+    });
     const response = await POST(
       new Request("http://localhost/api/report", { method: "POST" }),
     );

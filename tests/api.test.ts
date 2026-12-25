@@ -10,7 +10,7 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
   const marker = randomUUID();
   process.env = {
     ...previous,
-    REPORT_ACCESS_CODE: "test-code",
+    REPORT_ACCESS_CODE: "",
     LLM_API_KEY: marker,
     LLM_BASE_URL: "https://example.invalid/v4/",
     LLM_MODEL: "glm-5.3-flash",
@@ -66,12 +66,14 @@ test("模型路径按原文发出 JSON 请求，格式重试后清除串号，�
       ],
     });
   });
-  assert.deepEqual(await GET().json(), { configured: true });
+  assert.deepEqual(await GET().json(), {
+    configured: true,
+    requiresCode: false,
+  });
   const response = await POST(
     new Request("http://localhost/api/report", {
       method: "POST",
       headers: {
-        Authorization: "Bearer test-code",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ scene: "X", materials }),
@@ -137,7 +139,7 @@ test("上游错误仅返回状态和脱敏后的 code、message，日志同样�
   assert.deepEqual(logs[0], ["模型请求失败", data.upstream]);
 });
 
-test("未设置访问码、缺码和错码均在调用模型前拒绝", async (t) => {
+test("设置访问码后，缺码和错码均在调用模型前拒绝", async (t) => {
   const previous = process.env;
   process.env = {
     ...previous,
@@ -158,8 +160,15 @@ test("未设置访问码、缺码和错码均在调用模型前拒绝", async (t
         body: JSON.stringify({ scene: "A", materials: scenes.A }),
       }),
     );
-  assert.equal((await send()).status, 503);
+  assert.deepEqual(await GET().json(), {
+    configured: true,
+    requiresCode: false,
+  });
   process.env.REPORT_ACCESS_CODE = "test-code";
+  assert.deepEqual(await GET().json(), {
+    configured: true,
+    requiresCode: true,
+  });
   assert.equal((await send()).status, 403);
   assert.equal((await send("Bearer test-fake")).status, 403);
   assert.equal(upstream.mock.callCount(), 0);
