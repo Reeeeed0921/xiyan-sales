@@ -9,6 +9,7 @@ import {
   type Scene,
 } from "../lib/evidence";
 import { mockReport } from "../lib/mock";
+import type { Gaps } from "../lib/agent";
 import type { Result } from "../lib/validator";
 import Agent, { type Update } from "./agent";
 import Assistant from "./assistant";
@@ -38,17 +39,9 @@ const sourceLabels = {
 export default function Home() {
   const [view, setView] = useState<View>("report");
   const [showMaterials, setShowMaterials] = useState(false);
-  const workspace = useRef<HTMLDivElement>(null);
-  function navigate(next: View) {
-    setView(next);
-    if (
-      result &&
-      workspace.current &&
-      workspace.current.getBoundingClientRect().top < 70
-    ) {
-      workspace.current.scrollIntoView({ block: "start" });
-    }
-  }
+  const paper = useRef<HTMLDivElement>(null);
+  const generateButton = useRef<HTMLButtonElement>(null);
+  const [gaps, setGaps] = useState<Gaps>();
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [mock, setMock] = useState(false);
@@ -64,6 +57,51 @@ export default function Home() {
   const [error, setError] = useState("");
   const [last, setLast] = useState<Update | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const modelOnly = (key: View) => mock && key !== "chat" && key !== "report";
+  const gapCount = gaps
+    ? gaps.customer.length + gaps.internal.length
+    : undefined;
+  const guidance = "请先生成分析报告，再使用助手功能";
+  const waiting = "正在生成报告，请稍候…";
+  function entryHint(key: View) {
+    if (key === "report") return undefined;
+    if (busy) return waiting;
+    if (!result) return guidance;
+    if (modelOnly(key)) return "请切换到模型分析并生成报告";
+  }
+  function entryLabel(key: View) {
+    return (
+      <>
+        {views[key]}
+        {key === "gaps" && result && !mock && gapCount !== undefined && (
+          <span className="gapBadge" aria-label={gapCount + " 项信息缺口"}>
+            {gapCount}
+          </span>
+        )}
+      </>
+    );
+  }
+  function navigate(next: View) {
+    setView(next);
+    requestAnimationFrame(() => {
+      const element = paper.current;
+      if (!element) return;
+      const top = element.getBoundingClientRect().top;
+      element.scrollIntoView({ block: top < 116 ? "start" : "nearest" });
+    });
+  }
+  function goToGenerate() {
+    if (modelOnly(view)) {
+      setMock(false);
+      clear();
+    } else setView("report");
+    setShowMaterials(true);
+    requestAnimationFrame(() => {
+      const button = generateButton.current;
+      button?.scrollIntoView({ block: "center" });
+      button?.focus({ preventScroll: true });
+    });
+  }
   const materials = drafts[scene];
   const evidence = splitEvidence(scene, materials);
   const size = Object.values(materials).join("").length;
@@ -77,10 +115,11 @@ export default function Home() {
       })
       .catch(() => setStatusError(true));
   }, []);
-  function clear(destination: View = "report") {
-    setView(destination);
+  function clear() {
+    setView("report");
     setShowMaterials(false);
     accessCode.current = "";
+    setGaps(undefined);
     setLast(null);
     setResult(null);
     setError("");
@@ -95,7 +134,7 @@ export default function Home() {
       accessDialog.current?.showModal();
       return;
     }
-    clear(result ? "report" : view);
+    clear();
     setStep(0);
     setBusy(true);
     const pause = (ms: number) =>
@@ -212,7 +251,8 @@ export default function Home() {
               <button
                 key={key}
                 aria-current={view === key ? "page" : undefined}
-                disabled={busy || (mock && key !== "report" && key !== "chat")}
+                data-locked={!!entryHint(key)}
+                title={entryHint(key)}
                 onClick={(e) => {
                   navigate(key);
                   e.currentTarget.scrollIntoView({
@@ -221,7 +261,7 @@ export default function Home() {
                   });
                 }}
               >
-                {views[key]}
+                {entryLabel(key)}
               </button>
             ))}
           </nav>
@@ -280,7 +320,7 @@ export default function Home() {
             </button>
           ))}
         </div>
-        <div className="grid" ref={workspace}>
+        <div className="grid">
           <aside>
             <div
               className="materialCard"
@@ -356,6 +396,7 @@ export default function Home() {
                   )}
                 </div>
                 <button
+                  ref={generateButton}
                   className="run"
                   disabled={busy || (!mock && !configured)}
                   onClick={() => generate()}
@@ -424,17 +465,18 @@ export default function Home() {
                 {navigation.slice(1).map((key) => (
                   <button
                     key={key}
-                    disabled={busy}
+                    data-locked={!!entryHint(key)}
+                    title={entryHint(key)}
                     onClick={() => navigate(key)}
                   >
-                    <span>{views[key]}</span>
+                    <span>{entryLabel(key)}</span>
                     <span aria-hidden>→</span>
                   </button>
                 ))}
               </div>
             )}
           </aside>
-          <div className="paper" aria-busy={busy}>
+          <div className="paper" ref={paper} aria-busy={busy}>
             <div className="paperHeading">
               <h2>{view === "report" ? "跟进报告" : views[view]}</h2>
               {result ? (
@@ -470,24 +512,46 @@ export default function Home() {
               </p>
             )}
             {busy ? (
-              <ol className="progress" aria-label="分析进度" aria-live="polite">
-                {["切分证据", "抽取事实", "项目卡对账", "校验引用"].map(
-                  (label, i) => (
-                    <li
-                      key={label}
-                      className={i <= step ? "lit" : ""}
-                      aria-current={step === i ? "step" : undefined}
-                    >
-                      <span>{i < step ? "✓" : i + 1}</span>
-                      {label}
-                    </li>
-                  ),
-                )}
-              </ol>
+              <>
+                <p className="waiting" role="status">
+                  {waiting}
+                </p>
+                <ol
+                  className="progress"
+                  aria-label="分析进度"
+                  aria-live="polite"
+                >
+                  {["切分证据", "抽取事实", "项目卡对账", "校验引用"].map(
+                    (label, i) => (
+                      <li
+                        key={label}
+                        className={i <= step ? "lit" : ""}
+                        aria-current={step === i ? "step" : undefined}
+                      >
+                        <span>{i < step ? "✓" : i + 1}</span>
+                        {label}
+                      </li>
+                    ),
+                  )}
+                </ol>
+              </>
             ) : result ? (
               <>
+                {modelOnly(view) && (
+                  <div className="assistantGuide">
+                    <p role="status">
+                      Mock
+                      演示仅支持报告和追问。请先生成分析报告，再使用助手功能。
+                    </p>
+                    <button className="primary" onClick={goToGenerate}>
+                      切换到模型分析
+                    </button>
+                  </div>
+                )}
                 {!mock && (
                   <Agent
+                    gaps={gaps}
+                    setGaps={setGaps}
                     tab={view === "report" || view === "chat" ? null : view}
                     key={"agent-" + evidence.length}
                     scene={scene}
@@ -502,6 +566,7 @@ export default function Home() {
                         [scene]: update.materials,
                       }));
                       setSource(update.source);
+                      setGaps(undefined);
                       setLast(update);
                       setResult(update.result);
                     }}
@@ -520,13 +585,19 @@ export default function Home() {
               </>
             ) : (
               <div className="empty">
-                <p>
-                  {view !== "report"
-                    ? "请先生成报告，再使用" + views[view] + "。"
-                    : evidence.length
-                      ? "材料已就绪，点击生成查看报告。"
-                      : "粘贴材料后即可生成报告。"}
-                </p>
+                <div className="assistantGuide">
+                  <p role="status">{guidance}</p>
+                  <button className="primary" onClick={goToGenerate}>
+                    {modelOnly(view) ? "切换到模型分析" : "前往生成报告"}{" "}
+                    <span aria-hidden>→</span>
+                  </button>
+                  {!evidence.length && (
+                    <small>请先粘贴项目卡或任意一类材料。</small>
+                  )}
+                  {!mock && (configured === false || statusError) && (
+                    <small>模型暂不可用，请检查配置或切换至 Mock 演示。</small>
+                  )}
+                </div>
                 {view === "report" &&
                   Object.values(sections).map((title, i) => (
                     <h3 key={title}>

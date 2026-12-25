@@ -105,6 +105,8 @@ function ChangeLines({ item }: { item: Change }) {
 }
 
 export default function Agent({
+  gaps,
+  setGaps,
   tab,
   scene,
   materials,
@@ -114,6 +116,8 @@ export default function Agent({
   last,
   onUpdate,
 }: {
+  gaps: Gaps | undefined;
+  setGaps: (gaps: Gaps | undefined) => void;
   tab: Task["kind"] | null;
   scene: Scene;
   materials: Materials;
@@ -127,7 +131,6 @@ export default function Agent({
   const [checks, setChecks] = useState<Check[]>([]);
   const [source, setSource] = useState<Source>(last?.source ?? "微信");
   const [addition, setAddition] = useState("");
-  const [gaps, setGaps] = useState<Gaps>();
   const [pending, setPending] = useState<"check" | "update">();
   const [errors, setErrors] = useState<Partial<Record<Task["kind"], string>>>(
     {},
@@ -162,6 +165,8 @@ export default function Agent({
           codeRef.current,
           abort.signal,
         );
+        if (!Array.isArray(data?.customer) || !Array.isArray(data?.internal))
+          throw Error(empty);
         if (!abort.signal.aborted) setGaps(data);
       } catch (e) {
         if (abort.signal.aborted) return;
@@ -176,7 +181,7 @@ export default function Agent({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [scene, materials, result, codeRef, refresh]);
+  }, [scene, materials, result, codeRef, refresh, setGaps]);
 
   async function submit(task: Exclude<Task, { kind: "gaps" }>) {
     if (pending) return;
@@ -207,6 +212,7 @@ export default function Agent({
     }
   }
   function reload() {
+    setGaps(undefined);
     setErrors({});
     setRefresh((v) => v + 1);
   }

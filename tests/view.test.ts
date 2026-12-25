@@ -73,3 +73,13 @@ test("仅 Mock 隐藏对账存疑标签，保留条目与证据", () => {
   assert.match(render(false), /data-kind="存疑"/);
   assert.ok(render(true).includes(result.report.audit[0].refs[0]));
 });
+
+test("工作台初始状态保留四个引导入口，提供生成跳转且不显示过期徽标", async () => {
+  const { default: Home } = await import("../app/page");
+  const html = renderToStaticMarkup(createElement(Home));
+  const nav = html.match(/<nav[^>]*>(.*?)<\/nav>/s)?.[1] ?? "";
+  assert.equal(nav.match(/data-locked="true"/g)?.length, 4);
+  assert.match(nav, /报告.*追问助手.*承诺体检.*信息缺口.*增量更新/s);
+  assert.match(html, /请先生成分析报告，再使用助手功能<\/p>.*前往生成报告/s);
+  assert.doesNotMatch(html, /class="gapBadge"/);
+});

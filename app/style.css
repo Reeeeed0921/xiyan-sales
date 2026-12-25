@@ -910,3 +910,60 @@ dialog button {
     padding-inline: 14px;
   }
 }
+
+.paper {
+  scroll-margin-top: 88px;
+}
+nav button[data-locked="true"],
+.shortcuts button[data-locked="true"] {
+  color: #87878d;
+  font-weight: 400;
+}
+nav button[data-locked="true"][aria-current] {
+  border-bottom-color: #a4a4aa;
+}
+.shortcuts button .gapBadge,
+nav .gapBadge {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 6px;
+  font: 500 12px var(--mono);
+  background: #eeeef0;
+  color: var(--ink);
+  border-radius: 12px;
+  vertical-align: 1px;
+}
+.assistantGuide,
+.waiting {
+  text-align: center;
+}
+.assistantGuide {
+  padding: 30px 0;
+}
+.assistantGuide p,
+.waiting {
+  margin: 0;
+  color: var(--dim);
+  font-size: 15px;
+}
+.assistantGuide button {
+  margin-top: 16px;
+}
+.assistantGuide small {
+  margin-top: 12px;
+}
+.empty:has(h3) .assistantGuide {
+  border-bottom: 1px solid var(--line);
+}
+.paper .waiting {
+  margin-top: 30px;
+}
+@media (max-width: 900px) {
+  .paper {
+    scroll-margin-top: 116px;
+  }
+}
