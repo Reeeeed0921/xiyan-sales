@@ -111,6 +111,7 @@ export default function Home() {
   const [question, setQuestion] = useState("");
   const [risk, setRisk] = useState<number | null>(null);
   const sequence = useRef(0);
+  const pendingEntry = useRef<number | null>(null);
   const jumpPosition = useRef<number | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
   const [guide, setGuide] = useState(false);
@@ -160,15 +161,23 @@ export default function Home() {
           ? "update"
           : item.kind,
     );
-    requestAnimationFrame(() => {
-      const entry = document.getElementById("entry-" + id);
-      if (entry) {
-        entry.scrollIntoView({ block: "start" });
-        jumpPosition.current = window.scrollY;
-      }
-    });
+    if (item.kind !== "check" && item.kind !== "gaps" && item.kind !== "update")
+      pendingEntry.current = id;
     return id;
   }
+  useEffect(() => {
+    const id = pendingEntry.current;
+    if (id === null) return;
+    const frame = requestAnimationFrame(() => {
+      const entry = document.getElementById("entry-" + id);
+      if (!entry || pendingEntry.current !== id) return;
+      pendingEntry.current = null;
+      entry.scrollIntoView({ block: "start" });
+      jumpPosition.current = window.scrollY;
+      setView(entry.dataset.tool as View);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cards]);
   function finishMessage(
     id: number,
     patch: { answer?: import("./timeline").Reply; error?: string },
@@ -180,6 +189,7 @@ export default function Home() {
     );
   }
   function navigate(next: View) {
+    pendingEntry.current = null;
     setDrawer(false);
     setView(next);
     setError("");
@@ -193,6 +203,7 @@ export default function Home() {
     if (!mock && (next === "gaps" || next === "check" || next === "update"))
       append({ kind: next });
     requestAnimationFrame(() => {
+      setView(next);
       if (next === "chat") {
         window.scrollTo(0, document.body.scrollHeight);
         jumpPosition.current = window.scrollY;
