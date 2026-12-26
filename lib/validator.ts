@@ -43,10 +43,23 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
     facts: clean(data.facts),
     audit: clean(data.audit),
     questions: organizeQuestions(clean(data.questions)),
-    actions: clean(data.actions).map((a) => ({
-      ...a,
-      channel: verifiedChannel(a, evidence),
-    })),
+    actions: clean(data.actions).map((a) => {
+      const channel = verifiedChannel(a, evidence);
+      const text = a.text.replace(
+        /(?:通过|使用|经由|走|采用|用)(?:个人微信|微信群|微信|邮件|邮箱|电话|短信|飞书|钉钉)(?:向|给)?/g,
+        (route) => {
+          const name = route.replace(
+            /^(?:通过|使用|经由|走|采用|用)|[向给]$/g,
+            "",
+          );
+          const checked = verifiedChannel({ ...a, channel: name }, evidence);
+          return checked === "需先确认"
+            ? (route.match(/[向给]$/)?.[0] ?? "")
+            : route.replace(name, checked);
+        },
+      );
+      return { ...a, channel, text: text.trim() || a.text };
+    }),
   };
   const excluded = new Set(
     report.questions.flatMap((q) => ("reason" in q ? q.refs : [])),

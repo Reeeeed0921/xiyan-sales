@@ -107,13 +107,19 @@ export async function POST(request: Request) {
   if (!configured())
     return Response.json({ error: "未配置 API Key" }, { status: 503 });
   try {
+    const anchors = action
+      ? usable
+          .filter((e) => action.refs.includes(e.id))
+          .slice(0, 8)
+          .map((e) => ({ id: e.id, quote: e.text.trim().slice(0, 100) }))
+      : [];
     const messages = [
       {
         role: "system",
         content:
           prompt +
           (action
-            ? "根据指定 action 写一条可直接发送的消息，含问候、具体确认问句、我方下一步和时间。没有明确时间写收到回复后先核实再确认时间，不能借用其他任务的期限。正文控制在120字内，只写直接发给收件人的内容。不要推测进度、已在办理或拟用渠道。确认问题用问号结尾，最后一句以收到回复后为时间条件，说明我方接下来要做的事。简短专业克制。不要主动提及预算或审批进度。以询问或核对需求为主，遵守渠道和对象限制，不暴露内部信息，不作任何承诺。引用须包含所选动作依据。" +
+            ? "根据指定 action 写一条可直接发送的消息，含问候、具体确认问句、我方下一步和时间。没有明确时间写收到回复后先核实再确认时间，不能借用其他任务的期限。正文控制在120字内，只写直接发给收件人的内容。不要推测进度、已在办理或拟用渠道。确认问题用问号结尾，最后一句以收到回复后为时间条件，说明我方接下来要做的事。简短专业克制。不要主动提及预算或审批进度。以询问或核对需求为主，遵守渠道和对象限制，不暴露内部信息，不作任何承诺。使用通用问候“您好”，不写人名、具体日期、编号或金额，以免引用无关信息。引用须包含所选动作依据，直接从 anchors 中选择相关的完整对象放入 citations，保留原始 id 和 quote。" +
               (internal
                 ? "发给内部同事，询问所需技术或排期信息，不要写成给客户的消息。"
                 : "收件人为客户，若不宜对外发送返回未确认。")
@@ -124,7 +130,7 @@ export async function POST(request: Request) {
         content: JSON.stringify({
           evidence,
           report,
-          ...(action ? { action } : task),
+          ...(action ? { action, anchors } : task),
         }),
       },
     ];
@@ -203,7 +209,8 @@ export async function POST(request: Request) {
             {
               role: "user",
               content:
-                "草稿校验失败。请保留问候、核实问题、下一步及相对时间，遵守指定收件人身份。时间写收到回复后，不要提及具体日期、数字、承诺、保证或内部限制。citations 必须包含 action.refs 中的编号及该条 evidence.text 中连续、逐字相同的短句，不可改标点。若不宜联系客户仍返回未确认。",
+                "草稿校验失败。仅写三句：您好！请问……？收到回复后我会……。省略姓名、具体时间、数字、进度、保证及内部限制，核实问题只问指定动作涉及的业务主题。若禁止联系则返回未确认。citations 原样复制以下数组中的相关对象，不省略字段：" +
+                JSON.stringify(anchors),
             },
           );
           continue;

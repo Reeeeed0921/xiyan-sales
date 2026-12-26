@@ -38,7 +38,14 @@ export function verifiedChannel(
       rule[1].test(c) &&
       /发|传|用|给|联系|打|回|提交|通知|同步|沟通|走|寄|转|渠道|私聊/.test(c),
   );
-  if (!supported) return "需先确认";
+  if (!supported) {
+    if (
+      /个人微信|微信私信/.test(channel) &&
+      clauses.some((c) => /发.{0,4}微信|微信.{0,4}发/.test(c))
+    )
+      return "微信";
+    return "需先确认";
+  }
   const label = channel.split(/[（(，,、或]/)[0].trim();
   if (clauses.some((c) => c.includes(label))) return label;
   if (label.includes("群")) return "群聊";

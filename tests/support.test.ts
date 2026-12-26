@@ -273,3 +273,22 @@ test("纯数字指代不列入待确认，业务问题保留", () => {
     [questions[4]],
   );
 });
+test("设备序号与第几台等价，但不把序号算作采购数量", () => {
+  const rows = splitEvidence("X", { ...scenes.X, 录音: "二号机列为选配。" });
+  const check = (text: string) =>
+    validateReport({ ...empty, needs: [{ text, refs: [rows[0].id] }] }, rows);
+  assert.deepEqual(check("第二台选配").warnings, []);
+  assert.equal(check("购买两台").warnings.length, 1);
+});
+test("动作正文与渠道字段同步剔除未指定的具体方式", () => {
+  const rows = splitEvidence("X", { ...scenes.X, 录音: "我先发你微信上。" });
+  const result = validateReport(
+    {
+      ...empty,
+      actions: [{ ...action, refs: [rows[0].id], text: "通过个人微信答复" }],
+    },
+    rows,
+  );
+  assert.equal(result.report.actions[0].channel, "微信");
+  assert.equal(result.report.actions[0].text, "通过微信答复");
+});
