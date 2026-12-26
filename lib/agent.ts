@@ -23,15 +23,21 @@ export async function structured<T>(
   instruction: string,
   input: unknown,
   parse: (data: unknown) => T,
+  signal?: AbortSignal,
 ) {
   const messages = [
     { role: "system", content: policies + "\n" + instruction },
     { role: "user", content: JSON.stringify(input) },
   ];
   for (let i = 0; ; i++) {
-    const raw = await requestCompletion(messages);
+    const raw = await requestCompletion(messages, signal);
     try {
-      return parse(JSON.parse(raw));
+      const json = raw
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/, "");
+      const value = JSON.parse(json);
+      return parse(typeof value === "string" ? JSON.parse(value) : value);
     } catch (error) {
       if (i) throw error;
       const detail =
@@ -101,7 +107,7 @@ export function checkPromises(
   requireValid(sentences.length && sentences.length <= 40, "请提交 1 到 40 句");
   const validate = validRefs(evidence, report);
   return structured(
-    `逐句体检 sentences 中销售准备发给客户的内容。对照未确认事项、销售推测、S2 能力与中间承诺，逐处列出所有风险。类型只能为 ${riskTypes.join("、")}。销售猜测变成已定事实必须标推测写成事实；把答复或样例期限当进场交付期限须标中间承诺升级。S2 自主巡航等不支持的能力必须标超能力承诺，引用 S2-能力边界。可同时标多类。revision 是可直接替换该句的完整、克制话术，消除该句所有风险，不得引入新承诺，建议不超过50字。不要把尚未核实写成已安排或正在办理。正常提问、明确否定、礼貌寒暄不误判。每句按 number 返回一次。无风险 risks 为空，句子 refs 列核对依据，纯寒暄可为空。风险自己的 refs 必填，能力问题用 S2-能力边界，若客户提及该能力同时引用其原话，其余用场景证据；缺乏任何依据时用 待发-N（N 为当前句号序号）指向待检句，并说明未确认。
+    `逐句体检 sentences 中销售准备发给客户的内容。对照未确认事项、销售推测、S2 能力与中间承诺，逐处列出所有风险。类型只能为 ${riskTypes.join("、")}。销售猜测变成已定事实必须标推测写成事实；把答复或样例期限当进场交付期限须标中间承诺升级。S2 自主巡航等不支持的能力必须标超能力承诺，引用 S2-能力边界。可同时标多类。每条风险引用2至3条直接依据，不足时按实际数量，不得凑数。revision 是可直接替换该句的完整、克制话术，消除该句所有风险，不得引入新承诺，建议不超过50字。不要把尚未核实写成已安排或正在办理。正常提问、明确否定、礼貌寒暄不误判。每句按 number 返回一次。无风险 risks 为空，句子 refs 列核对依据，纯寒暄可为空。风险自己的 refs 必填，能力问题用 S2-能力边界，若客户提及该能力同时引用其原话，其余用场景证据；缺乏任何依据时用 待发-N（N 为当前句号序号）指向待检句，并说明未确认。
 格式 {"checks":[{"number":1,"refs":[],"risks":[{"type":"超能力承诺","reason":"简述依据","revision":"改后句子","refs":["S2-能力边界"]}]}]}`,
     {
       evidence,
@@ -140,7 +146,7 @@ export function checkPromises(
             "建议改法不得包含保证或绝对承诺",
           );
           if (risk.type === "超能力承诺" && !risk.refs.includes("S2-能力边界"))
-            risk.refs.push("S2-能力边界");
+            risk.refs.unshift("S2-能力边界");
         }
         const all = [...row.refs, ...row.risks.flatMap((r) => r.refs)];
         validate(

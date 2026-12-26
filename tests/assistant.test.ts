@@ -122,3 +122,42 @@ test("对话与草稿沿用报告访问码，并核对证据和动作", async (t
   assert.deepEqual(events.slice(0, 3), [{ step: 1 }, { step: 2 }, { step: 3 }]);
   assert.deepEqual(events[3].result.report.needs, [claim]);
 });
+
+for (const [question, pattern] of [
+  ["客户最在意什么？", /查看样片/],
+  ["下一步先干哪件", /建议先做.*查看样片/],
+  ["哪些话不能跟客户说？", /不要.*承诺/],
+] as const) {
+  test(
+    "推荐问题必答，直接引用报告且不依赖二次模型输出：" + question,
+    async (t) => {
+      const prev = process.env;
+      process.env = {
+        ...prev,
+        REPORT_ACCESS_CODE: "demo",
+        LLM_API_KEY: "test",
+      };
+      t.after(() => {
+        process.env = prev;
+      });
+      const upstream = t.mock.method(globalThis, "fetch", async () => {
+        throw Error("不应调用上游");
+      });
+      const response = await send({ question, history: [] });
+      const data = await response.json();
+      assert.equal(response.status, 200);
+      assert.match(data.text, pattern);
+      assert.deepEqual(data.refs, claim.refs);
+      assert.ok(!data.unconfirmed);
+      assert.equal(upstream.mock.callCount(), 0);
+    },
+  );
+}
+test("草稿补齐问候、核实问题和收到回复后的安排，区分内部动作", async () => {
+  const { finishDraft, internalAction } = await import("../lib/followup");
+  const draft = finishDraft("想核对一下样片格式。", false);
+  assert.match(draft, /您好.*？.*收到您的回复后.*我会/);
+  assert.ok(internalAction({ ...report.actions[0], target: "研发同事" }));
+  assert.ok(!internalAction(report.actions[0]));
+  assert.doesNotMatch(draft, /明天|周五|保证/);
+});

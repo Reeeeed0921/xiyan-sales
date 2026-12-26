@@ -35,12 +35,20 @@ export async function POST(request: Request) {
           };
           try {
             send({ step: 1 });
-            const result = await analyze(evidence, undefined, (step) =>
-              send({ step }),
+            const result = await analyze(
+              evidence,
+              undefined,
+              (step) => send({ step }),
+              request.signal,
             );
             send({ result });
-          } catch {
-            send({ error: "模型分析失败，请稍后重新生成。" });
+          } catch (error) {
+            send({
+              error:
+                error instanceof AnalysisError && !error.upstream
+                  ? error.message
+                  : "模型分析失败，请稍后重试。",
+            });
           } finally {
             if (controller.desiredSize !== null && !request.signal.aborted)
               controller.close();
@@ -57,7 +65,9 @@ export async function POST(request: Request) {
     );
   }
   try {
-    return Response.json(await analyze(evidence));
+    return Response.json(
+      await analyze(evidence, undefined, undefined, request.signal),
+    );
   } catch (error) {
     if (error instanceof AnalysisError && error.upstream) {
       return Response.json(

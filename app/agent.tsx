@@ -9,12 +9,14 @@ import {
   type Evidence,
 } from "../lib/evidence";
 import type { Result } from "../lib/validator";
+import { appendMaterial } from "../lib/append";
 import { s2Boundary } from "../lib/product";
 import { References, sections } from "./report";
 
 export type Update = {
   materials: Materials;
   result: Result;
+  manual?: string;
   changes: Change[];
   added: string[];
   source: Source;
@@ -128,6 +130,7 @@ export default function Agent({
   onUpdate: (update: Update) => void;
 }) {
   const [text, setText] = useState("");
+  const [copyStatus, setCopyStatus] = useState("复制整段");
   const [checks, setChecks] = useState<Check[]>([]);
   const [source, setSource] = useState<Source>(last?.source ?? "微信");
   const [addition, setAddition] = useState("");
@@ -150,6 +153,17 @@ export default function Agent({
     }),
   );
   const count = gaps ? gaps.customer.length + gaps.internal.length : undefined;
+  const revised = checks
+    .map((row) => row.risks[0]?.revision ?? row.original)
+    .join("\n");
+  async function copyRevision() {
+    try {
+      await navigator.clipboard.writeText(revised);
+      setCopyStatus("已复制");
+    } catch {
+      setCopyStatus("请长按或选中复制");
+    }
+  }
   const risks = checks.reduce((n, c) => n + c.risks.length, 0);
 
   useEffect(() => {
@@ -187,7 +201,10 @@ export default function Agent({
     if (pending) return;
     setPending(task.kind);
     setErrors((prev) => ({ ...prev, [task.kind]: undefined }));
-    if (task.kind === "check") setChecks([]);
+    if (task.kind === "check") {
+      setChecks([]);
+      setCopyStatus("复制整段");
+    }
     const signal = controller.current?.signal;
     try {
       const data = await request(
@@ -202,6 +219,36 @@ export default function Agent({
       if (task.kind === "check") setChecks(data.checks);
       else onUpdate({ ...data, source: task.source });
     } catch (e) {
+      if (signal?.aborted) return;
+      if (
+        task.kind === "update" &&
+        (e instanceof TypeError ||
+          e instanceof SyntaxError ||
+          e instanceof GatewayError)
+      ) {
+        const delta = appendMaterial(
+          { scene, materials },
+          task.source,
+          task.text.trim(),
+          evidence,
+        );
+        if (delta) {
+          onUpdate({
+            added: delta.added,
+            materials: delta.materials,
+            result,
+            source: task.source,
+            changes: [],
+            manual:
+              e instanceof GatewayError
+                ? e.message
+                : e instanceof SyntaxError
+                  ? "响应格式错误"
+                  : "网络连接失败",
+          });
+          return;
+        }
+      }
       if (e instanceof AccessError) setLocked(true);
       setErrors((prev) => ({
         ...prev,
@@ -293,7 +340,7 @@ export default function Agent({
                             ...risk.refs,
                             ...row.refs.filter((id) => !id.startsWith("待发-")),
                           ]),
-                        ]}
+                        ].slice(0, 3)}
                         index={index}
                       />
                       <p>
@@ -302,10 +349,19 @@ export default function Agent({
                     </div>
                   ))}
                   {!row.risks.length && (
-                    <References refs={row.refs} index={index} />
+                    <References refs={row.refs.slice(0, 3)} index={index} />
                   )}
                 </div>
               ))}
+              {checks.length > 0 && (
+                <div className="draft">
+                  <div className="line">
+                    <strong>{risks ? "合并改后整段" : "可发送原文"}</strong>
+                    <button onClick={copyRevision}>{copyStatus}</button>
+                  </div>
+                  <p>{revised}</p>
+                </div>
+              )}
             </>
           )}
           {tab === "gaps" && (
@@ -386,9 +442,20 @@ export default function Agent({
               </div>
               {last && (
                 <>
-                  <div role="status" className="safeSummary">
-                    本次更新 {last.changes.length} 处<small>项目卡已核对</small>
-                  </div>
+                  {last.manual ? (
+                    <div role="status" className="manualNote">
+                      <strong>已记录新信息，待人工确认受影响项</strong>
+                      <small>
+                        {last.manual}
+                        。新材料已追加至本页，原报告未覆盖。请人工核对或重新生成报告。
+                      </small>
+                    </div>
+                  ) : (
+                    <div role="status" className="safeSummary">
+                      本次更新 {last.changes.length} 处
+                      <small>项目卡已核对</small>
+                    </div>
+                  )}
                   <References refs={last.added} index={index} />
                   {last.changes.map((item, i) => (
                     <div className="change" key={i}>
@@ -418,6 +485,7 @@ export default function Agent({
   );
 }
 class AccessError extends Error {}
+class GatewayError extends Error {}
 async function request(
   task: Task,
   scene: Scene,
@@ -441,6 +509,13 @@ async function request(
   });
   if (response.status === 403)
     throw new AccessError("访问码已失效，请重新输入。");
+  if (response.status >= 500)
+    throw new GatewayError(
+      [504, 524].includes(response.status)
+        ? "模型响应超时"
+        : ((await response.json().catch(() => null))?.error ??
+            "模型服务暂不可用"),
+    );
   const data = await response.json();
   if (!response.ok) throw Error(data.error || empty);
   return data;

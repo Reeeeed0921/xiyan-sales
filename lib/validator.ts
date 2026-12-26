@@ -1,5 +1,6 @@
 import type { Evidence } from "./evidence";
 import { reportSchema, type Claim, type Report } from "./schema";
+import { organizeQuestions } from "./questions";
 import { nameChecker } from "./people";
 import { calendarYear, unsupported } from "./support";
 
@@ -40,7 +41,7 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
     needs: clean(data.needs),
     facts: clean(data.facts),
     audit: clean(data.audit),
-    questions: clean(data.questions),
+    questions: organizeQuestions(clean(data.questions)),
     actions: clean(data.actions),
   };
   const excluded = new Set(

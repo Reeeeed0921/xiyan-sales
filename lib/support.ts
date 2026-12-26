@@ -28,6 +28,13 @@ function normalize(input: string) {
       /^[A-Z]0\d+$/.test(code) ? code : " ",
     )
     .replace(/(?:说话人|发言人)\s*\d+/g, " ")
+    .replace(/单(?=台|套|机(?!器))/g, "1")
+    .replace(/双(?=台|套|机(?!器))/g, "2")
+    .replace(/(\d)机(?!器)/g, "$1台")
+    .replace(
+      /([零〇一二两三四五六七八九十百千\d]+)部(?=设备|机器|主机|相机|手机)/g,
+      "$1台",
+    )
     .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
     .replace(/(\d+)万([1-9])(?![\d千百十])/g, "$1.$2万")
     .replace(/明日/g, "明天")
@@ -66,7 +73,12 @@ function normalize(input: string) {
     )
     .replace(/(\d+)点(?!\d)/g, "$1:00")
     .replace(/(?<!\d)0(\d):/g, "$1:")
-    .replace(/万元/g, "万");
+    .replace(/万元/g, "万")
+    .replace(/(\d)\s*(?:块钱|人民币元)/g, "$1元")
+    .replace(/(\d)\s*(?:千米|km)(?![a-z])/gi, "$1公里")
+    .replace(/(\d)\s*mm(?![a-z])/gi, "$1毫米")
+    .replace(/(\d)\s*cm(?![a-z])/gi, "$1厘米")
+    .replace(/(\d)\s*m(?![a-z])/gi, "$1米");
 }
 const tokens =
   /\b[A-Z]0\d+\b|(?:\d{4}年)?\d{1,2}月\d{1,2}日?|\d{4}年|\d{1,2}:\d{2}(?::\d{2})?|(?:上|下|本|这)?周[一二三四五六日天]|今天|明天|后天|昨天|次日|今日|明日|上午|下午|中午|晚上|月底|月初|\d+(?:\.\d+)?(?:~\d+)?(?:亿元?|万|千元|元|块钱|公里|千米|毫米|厘米|米|吨|公斤|台|套|处|座|份|个|帧|号|日|月|%|分钟|小时|秒)?/gu;
@@ -124,7 +136,53 @@ export function unsupported(
       .flatMap((e) => [e.clean, e.context, e.recordingHeader ?? ""])
       .flatMap((x) => numbers(normalize(x))),
   );
+  // Only infer totals for explicitly added quantities of the same kind in one citation.
+  for (const e of refs) {
+    const source = normalize(e.clean);
+    for (const [, a, unit, b] of source.matchAll(
+      /(?<![\d.])(\d+)(台|套)(?:加上?|和|与|另加|再加|另配|外加|\+)(\d+)\2/g,
+    )) {
+      present.add(String(Number(a) + Number(b)) + unit);
+    }
+    if (/一主一备|一用一备/.test(source)) {
+      present.add("1台");
+      present.add("2台");
+    }
+    for (const [, unit] of source.matchAll(
+      /(?:两|2)(?:个|家|处|组|座|方|地|边|部门|现场)[^，。；\n]{0,8}各1(套|台)/g,
+    ))
+      present.add("2" + unit);
+  }
+  const units: Record<string, [string, number]> = {
+    万: ["元", 10000],
+    千元: ["元", 1000],
+    元: ["元", 1],
+    米: ["毫米", 1000],
+    厘米: ["毫米", 10],
+    毫米: ["毫米", 1],
+    公里: ["毫米", 1000000],
+    分钟: ["秒", 60],
+    小时: ["秒", 3600],
+    秒: ["秒", 1],
+  };
+  function baseUnit(token: string) {
+    const match = token.match(/^(\d+(?:\.\d+)?)([^\d.]+)$/);
+    if (!match || !units[match[2]]) return token;
+    const [unit, scale] = units[match[2]];
+    return Number((Number(match[1]) * scale).toPrecision(14)) + unit;
+  }
   for (const t of [...present]) {
+    present.add(baseUnit(t));
+    const count = t.match(/^(\d+)(台|套|个)$/);
+    if (
+      count &&
+      (count[2] !== "个" ||
+        refs.some((row) =>
+          /设备|机器人|机器|主机|相机|系统|套装/.test(row.clean),
+        ))
+    ) {
+      for (const unit of ["台", "套", "个"]) present.add(count[1] + unit);
+    }
     if (/^\d{4}年/.test(t)) {
       present.add(t.slice(0, 5));
       present.add(t.slice(5));
@@ -140,7 +198,9 @@ export function unsupported(
     if (/^\d+(?:号|个)$/.test(t)) present.add(t.slice(0, -1));
   }
   const normalized = fields.map(normalize);
-  const missing = normalized.flatMap(numbers).filter((t) => !present.has(t));
+  const missing = normalized
+    .flatMap(numbers)
+    .filter((t) => !present.has(t) && !present.has(baseUnit(t)));
   return [
     ...new Set([
       ...missing,

@@ -13,7 +13,6 @@ import type { Gaps } from "../lib/agent";
 import type { Result } from "../lib/validator";
 import Agent, { type Update } from "./agent";
 import Assistant from "./assistant";
-import { sections } from "./report";
 
 const views = {
   report: "报告",
@@ -36,6 +35,71 @@ const sourceLabels = {
   随记: "销售随记",
   微信: "微信记录",
 };
+function WaitTime({ mock }: { mock: boolean }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(
+      () => setSeconds(Math.floor((Date.now() - start) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <small>
+      {mock ? "Mock 占位演示" : "预计 1–3 分钟"} · 已等待 {seconds} 秒
+    </small>
+  );
+}
+
+function Summary({
+  result,
+  scene,
+  count,
+}: {
+  result: Result;
+  scene: Scene;
+  count: number;
+}) {
+  const [note, setNote] = useState("");
+  const stats = [
+    [
+      count + " 段证据",
+      "按来源和顺序切分的材料片段，点击结论下的编号查看原文。",
+    ],
+    [
+      "未确认 " +
+        result.report.questions.filter((q) => !("reason" in q)).length,
+      "需要进一步核实的事项数，已排除疑似串扰。",
+    ],
+    [
+      "存疑 " + result.warnings.length,
+      "引用中未匹配到数字、日期或称谓的结论数，请核对对应原文。",
+    ],
+    [
+      "剔除 " + result.removed,
+      "因缺少有效引用或只引用串扰证据而移除的条目数。",
+    ],
+  ];
+  return (
+    <>
+      <div className="reportStats">
+        <span>{scene === "X" ? "自定义场景" : labels[scene]}</span>
+        {stats.map(([title, detail]) => (
+          <span key={title}>
+            <button
+              aria-expanded={note === detail}
+              onClick={() => setNote(note === detail ? "" : detail)}
+            >
+              {title}
+            </button>
+          </span>
+        ))}
+      </div>
+      {note && <small role="status">{note}</small>}
+    </>
+  );
+}
 export default function Home() {
   const [view, setView] = useState<View>("report");
   const [showMaterials, setShowMaterials] = useState(false);
@@ -53,6 +117,7 @@ export default function Home() {
   const [drafts, setDrafts] = useState(scenes);
   const [step, setStep] = useState(0);
   const accessCode = useRef("");
+  const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [last, setLast] = useState<Update | null>(null);
@@ -72,6 +137,11 @@ export default function Home() {
   function entryLabel(key: View) {
     return (
       <>
+        {entryHint(key) && (
+          <span className="lockedMark" aria-hidden>
+            {busy ? "…" : "○"}
+          </span>
+        )}
         {views[key]}
         {key === "gaps" && result && !mock && gapCount !== undefined && (
           <span className="gapBadge" aria-label={gapCount + " 项信息缺口"}>
@@ -83,23 +153,35 @@ export default function Home() {
   }
   function navigate(next: View) {
     setView(next);
+    setError("");
     requestAnimationFrame(() => {
       const element = paper.current;
       if (!element) return;
-      const top = element.getBoundingClientRect().top;
-      element.scrollIntoView({ block: top < 116 ? "start" : "nearest" });
+      element.scrollIntoView({ block: "start" });
     });
+  }
+  function allowDiscard() {
+    return (
+      !result ||
+      window.confirm(
+        "此操作会清空当前报告、对话和草稿。仅追加材料请使用「增量更新」。确定继续吗？",
+      )
+    );
   }
   function goToGenerate() {
     if (modelOnly(view)) {
+      if (!allowDiscard()) return;
       setMock(false);
       clear();
     } else setView("report");
     setShowMaterials(true);
     requestAnimationFrame(() => {
       const button = generateButton.current;
-      button?.scrollIntoView({ block: "center" });
-      button?.focus({ preventScroll: true });
+      const target = !evidence.length
+        ? button?.parentElement?.querySelector("textarea")
+        : button;
+      target?.scrollIntoView({ block: "center" });
+      target?.focus({ preventScroll: true });
     });
   }
   const materials = drafts[scene];
@@ -134,11 +216,30 @@ export default function Home() {
       accessDialog.current?.showModal();
       return;
     }
-    clear();
+    const controller = new AbortController();
+    active.current = controller;
+    const { signal } = controller;
+    function accept(next: Result) {
+      signal.throwIfAborted();
+      if (
+        !next?.report ||
+        !Array.isArray(next.report.questions) ||
+        !Array.isArray(next.warnings)
+      )
+        throw Error();
+      setLast(null);
+      setGaps(undefined);
+      accessCode.current = code;
+      setShowMaterials(false);
+      setResult(next);
+    }
+    setView("report");
     setStep(0);
     setBusy(true);
     const pause = (ms: number) =>
-      new Promise((resolve) => setTimeout(resolve, ms));
+      new Promise<void>((resolve) => setTimeout(resolve, ms)).then(() =>
+        signal.throwIfAborted(),
+      );
     try {
       if (mock) {
         for (let i = 1; i <= 3; i++) {
@@ -147,11 +248,12 @@ export default function Home() {
         }
         const preview = mockReport(evidence);
         await pause(230);
-        setResult(preview);
+        accept(preview);
         return;
       }
       const response = await fetch("/api/report", {
         method: "POST",
+        signal,
         headers: {
           Accept: "application/x-ndjson",
           "Content-Type": "application/json",
@@ -173,6 +275,7 @@ export default function Home() {
         let current = 0;
         while (true) {
           const { done, value } = await reader.read();
+          signal.throwIfAborted();
           if (done) throw Error();
           const lines = (buffer + value).split("\n");
           buffer = lines.pop() ?? "";
@@ -186,17 +289,16 @@ export default function Home() {
             }
             if (event.result) {
               await pause(250);
-              accessCode.current = code;
-              setResult(event.result);
+              accept(event.result);
               return;
             }
           }
         }
       }
       const payload = await response.json();
+      signal.throwIfAborted();
       if (response.ok) {
-        accessCode.current = code;
-        setResult(payload);
+        accept(payload);
         return;
       }
       if (response.status === 403) {
@@ -213,9 +315,13 @@ export default function Home() {
         return;
       }
     } catch {
+      if (signal.aborted) return;
       setError("生成失败，请检查网络和服务状态后重试。");
     } finally {
-      setBusy(false);
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
     }
   }
   return (
@@ -284,6 +390,7 @@ export default function Home() {
               disabled={busy}
               aria-pressed={!mock}
               onClick={() => {
+                if (mock && !allowDiscard()) return;
                 if (mock) clear();
                 setMock(false);
               }}
@@ -294,6 +401,7 @@ export default function Home() {
               disabled={busy}
               aria-pressed={mock}
               onClick={() => {
+                if (!mock && !allowDiscard()) return;
                 if (!mock) clear();
                 setMock(true);
               }}
@@ -309,7 +417,7 @@ export default function Home() {
               aria-pressed={s === scene}
               disabled={busy}
               onClick={() => {
-                if (s === scene) return;
+                if (s === scene || !allowDiscard()) return;
                 clear();
                 setScene(s);
                 setSource("项目卡");
@@ -363,9 +471,10 @@ export default function Home() {
                   placeholder={
                     "在这里粘贴" +
                     sourceLabels[source] +
-                    "，也可以把混合材料一次贴入「销售随记」。"
+                    "，其他来源请切换到对应栏分别粘贴。"
                   }
                   onChange={(event) => {
+                    if (!allowDiscard()) return;
                     setDrafts({
                       ...drafts,
                       [scene]: { ...materials, [source]: event.target.value },
@@ -374,13 +483,16 @@ export default function Home() {
                   }}
                 />
                 <div className="line foot">
-                  <small>可直接编辑 · 当前 {materials[source].length} 字</small>
+                  <small>
+                    请按来源分栏粘贴 · 当前 {materials[source].length} 字
+                  </small>
                   {scene !== "X" && (
                     <button
                       disabled={
                         busy || materials[source] === scenes[scene][source]
                       }
                       onClick={() => {
+                        if (!allowDiscard()) return;
                         setDrafts({
                           ...drafts,
                           [scene]: {
@@ -398,7 +510,7 @@ export default function Home() {
                 <button
                   ref={generateButton}
                   className="run"
-                  disabled={busy || (!mock && !configured)}
+                  disabled={busy || !evidence.length || (!mock && !configured)}
                   onClick={() => generate()}
                 >
                   {busy
@@ -451,17 +563,20 @@ export default function Home() {
                   </form>
                 </dialog>
                 <small className="hint">
-                  {mock
-                    ? "报告在本页生成，追问和草稿由服务端模拟。"
-                    : configured === false || statusError
-                      ? "模型暂不可用，可切换至 Mock 演示。"
-                      : "模型将分析全部材料，并自动整理信息缺口。"}
+                  {!evidence.length
+                    ? "请先粘贴项目卡或任意一类材料。"
+                    : mock
+                      ? "Mock 为占位数据，仅演示版式和操作。"
+                      : configured === false || statusError
+                        ? "模型暂不可用，可切换至 Mock 演示。"
+                        : "模型将分析全部材料，并自动整理信息缺口。"}
                 </small>
               </div>
             </div>
             {!mock && (
               <div className="shortcuts">
                 <h3>助手工具</h3>
+
                 {navigation.slice(1).map((key) => (
                   <button
                     key={key}
@@ -480,19 +595,12 @@ export default function Home() {
             <div className="paperHeading">
               <h2>{view === "report" ? "跟进报告" : views[view]}</h2>
               {result ? (
-                <div className="reportStats">
-                  <span>{scene === "X" ? "自定义场景" : labels[scene]}</span>
-                  <span>{evidence.length} 段证据</span>
-                  <span>
-                    未确认{" "}
-                    {
-                      result.report.questions.filter((q) => !("reason" in q))
-                        .length
-                    }
-                  </span>
-                  <span>存疑 {result.warnings.length}</span>
-                  <span>剔除 {result.removed}</span>
-                </div>
+                <Summary
+                  key={view + evidence.length}
+                  result={result}
+                  scene={scene}
+                  count={evidence.length}
+                />
               ) : (
                 <small>
                   {scene === "X" ? "自定义场景" : labels[scene]}　·　
@@ -500,15 +608,10 @@ export default function Home() {
                 </small>
               )}
             </div>
-            {error && (
-              <p role="alert">
-                {error}{" "}
-                <button
-                  disabled={busy || (!mock && !configured)}
-                  onClick={() => generate()}
-                >
-                  重新生成
-                </button>
+            {error && <p role="alert">{error}</p>}
+            {result && last?.manual && view !== "update" && (
+              <p className="manualNote">
+                已记录新信息，待人工确认受影响项。当前报告仍为上次核验版本。
               </p>
             )}
             {busy ? (
@@ -516,6 +619,19 @@ export default function Home() {
                 <p className="waiting" role="status">
                   {waiting}
                 </p>
+                <div className="waitControls">
+                  <WaitTime mock={mock} />
+                  <button
+                    onClick={() => {
+                      active.current?.abort();
+                      active.current = null;
+                      setBusy(false);
+                      setView("report");
+                    }}
+                  >
+                    取消生成
+                  </button>
+                </div>
                 <ol
                   className="progress"
                   aria-label="分析进度"
@@ -586,25 +702,32 @@ export default function Home() {
             ) : (
               <div className="empty">
                 <div className="assistantGuide">
-                  <p role="status">{guidance}</p>
+                  {view !== "report" && (
+                    <small>
+                      {
+                        {
+                          chat: "根据报告和证据回答跟进问题。",
+                          gaps: "分别整理客户和内部需要确认的问题。",
+                          check: "对照原文逐句检查待发话术。",
+                          update: "向现有报告追加材料并查看变更。",
+                        }[view]
+                      }
+                    </small>
+                  )}
+                  <p role="status">
+                    {view === "report" && !evidence.length
+                      ? "请在拜访材料区分栏粘贴内容。"
+                      : guidance}
+                  </p>
                   <button className="primary" onClick={goToGenerate}>
-                    {modelOnly(view) ? "切换到模型分析" : "前往生成报告"}{" "}
+                    {modelOnly(view)
+                      ? "切换到模型分析"
+                      : !evidence.length
+                        ? "前往填写材料"
+                        : "前往生成报告"}{" "}
                     <span aria-hidden>→</span>
                   </button>
-                  {!evidence.length && (
-                    <small>请先粘贴项目卡或任意一类材料。</small>
-                  )}
-                  {!mock && (configured === false || statusError) && (
-                    <small>模型暂不可用，请检查配置或切换至 Mock 演示。</small>
-                  )}
                 </div>
-                {view === "report" &&
-                  Object.values(sections).map((title, i) => (
-                    <h3 key={title}>
-                      <span>0{i + 1}</span>
-                      {title}
-                    </h3>
-                  ))}
               </div>
             )}
           </div>

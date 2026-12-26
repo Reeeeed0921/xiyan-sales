@@ -169,3 +169,58 @@ test("系统规则覆盖现场验证、权责、范围与承诺且不包含样�
     assert.ok(systemPrompt.includes(phrase), phrase);
   assert.doesNotMatch(systemPrompt, /CT-\d+|[ABC]-录音-|湾屿|望桐|砚湖/);
 });
+
+test("允许设备量词和等价单位、同句可推导数量，不把裸数或备选相加", () => {
+  for (const [raw, claim, valid] of [
+    ["设备一套", "1台设备", true],
+    ["设备一台加一台", "合计2套", true],
+    ["一主一备", "2台", true],
+    ["两处各一套", "2套", true],
+    ["1台或1台", "2台", false],
+    ["报价2万元，线长1.5米", "报价20000元，线长150厘米", true],
+    ["1.5米", "15厘米", false],
+    ["36", "36台", false],
+  ] as const) {
+    const rows = splitEvidence("X", { ...scenes.X, 随记: raw });
+    assert.equal(
+      validateReport(
+        { ...empty, needs: [{ text: claim, refs: [rows[0].id] }] },
+        rows,
+      ).warnings.length === 0,
+      valid,
+      raw,
+    );
+  }
+});
+test("未确认事项合并同主题、过滤空指代、按报价排期承诺排序", () => {
+  const questions = [
+    "承诺效果未确认",
+    "那个指代不明",
+    "进场排期未确认",
+    "报价是否含税",
+    "报价是否包含差旅",
+  ].map((text) => ({ text, refs: ["X-微信-02"] }));
+  const result = validateReport({ ...empty, questions }, ev);
+  assert.equal(result.report.questions.length, 3);
+  assert.match(result.report.questions[0].text, /含税.*差旅/);
+  assert.match(result.report.questions[1].text, /排期/);
+  assert.match(result.report.questions[2].text, /承诺/);
+});
+test("报告请求取消后不再触发下一次模型调用", async () => {
+  const abort = new AbortController();
+  abort.abort();
+  let calls = 0;
+  await assert.rejects(
+    analyze(
+      ev,
+      async () => {
+        calls++;
+        return "{}";
+      },
+      undefined,
+      abort.signal,
+    ),
+    { name: "AbortError" },
+  );
+  assert.equal(calls, 0);
+});

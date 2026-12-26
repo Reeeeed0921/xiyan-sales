@@ -6,11 +6,7 @@ import ReportView, { References } from "./report";
 type Reply = { text: string; refs: string[]; unconfirmed?: boolean };
 type Turn = Reply & { question: string };
 type Task = { action: number } | { question: string };
-const questions = [
-  "客户最在意什么？",
-  "下一步先干哪件？",
-  "哪些话不能跟客户说？",
-];
+import { questions, internalAction } from "../lib/followup";
 
 export default function Assistant({
   view,
@@ -117,6 +113,9 @@ export default function Assistant({
           mock={mock}
           renderAction={(action) => {
             const draft = drafts[action];
+            const label = internalAction(result.report.actions[action])
+              ? "内部消息草稿"
+              : "微信跟进草稿";
             return (
               <>
                 <button
@@ -128,7 +127,7 @@ export default function Assistant({
                     ? "正在生成…"
                     : draft
                       ? "重新生成草稿"
-                      : "生成微信跟进草稿"}
+                      : "生成" + label}
                 </button>
                 {error?.action === action && (
                   <p role="alert">{error.message}</p>
@@ -136,7 +135,7 @@ export default function Assistant({
                 {draft && (
                   <div className="draft">
                     <div className="line">
-                      <strong>微信跟进草稿</strong>
+                      <strong>{label}</strong>
                       <button onClick={() => copyDraft(draft.text)}>
                         {copy && draft.text === copiedText.current
                           ? copy
@@ -163,7 +162,12 @@ export default function Assistant({
               <References refs={turn.refs} index={index} />
             </div>
           ))}
-          {asking && <p className="muted">正在核对原文…</p>}
+          {asking && (
+            <div className="turn">
+              <p className="ask">{pending.question}</p>
+              <p className="muted">正在核对原文…</p>
+            </div>
+          )}
           {error && error.action === undefined && (
             <p role="alert">{error.message}</p>
           )}

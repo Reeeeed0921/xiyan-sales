@@ -295,3 +295,70 @@ test("已保留的项目卡字段遭明确撤销，修改归为推翻", () => {
   assert.equal(data.changes[1].op, "推翻");
   assert.equal(data.result.report.audit[0].status, "需更新");
 });
+test("增量允许代码围栏、嵌套 refs 和省略未变字段列表，补丁仍引用新增材料", async (t) => {
+  stub(
+    t,
+    JSON.stringify({
+      changes: [
+        {
+          op: "add",
+          section: "facts",
+          item: { ...patch.changes[0].item, refs },
+        },
+      ],
+    }),
+  );
+  const { result, changes, manual } = await (await run(update)).json();
+  assert.equal(manual, undefined);
+  assert.equal(changes.length, 1);
+  assert.deepEqual(result.report.facts.at(-1).refs, refs);
+  assert.deepEqual(result.report.audit, report.audit);
+});
+for (const [reason, raw] of [
+  ["格式错误", "not json"],
+  [
+    "未通过证据",
+    JSON.stringify({
+      ...patch,
+      changes: [{ ...patch.changes[0], refs: ["X-微信-01"] }],
+    }),
+  ],
+  ["超时", null],
+] as const) {
+  test("增量失败保留新微信和旧报告：" + reason, async (t) => {
+    const prev = process.env;
+    process.env = { ...prev, REPORT_ACCESS_CODE: "demo", LLM_API_KEY: "stub" };
+    t.after(() => {
+      process.env = prev;
+    });
+    t.mock.method(globalThis, "fetch", async () => {
+      if (raw === null) throw new DOMException("deadline", "TimeoutError");
+      return Response.json({ choices: [{ message: { content: raw } }] });
+    });
+    const r = await run(update);
+    const data = await r.json();
+    assert.equal(r.status, 200);
+    assert.ok(data.manual.includes(reason), data.manual);
+    assert.ok(data.materials.微信.endsWith(update.text));
+    assert.deepEqual(data.added, refs);
+    assert.deepEqual(data.changes, []);
+    assert.deepEqual(data.result.report, report);
+  });
+}
+test("围栏 JSON 正常解析，不需要再次重试", async (t) => {
+  const prev = process.env;
+  process.env = { ...prev, REPORT_ACCESS_CODE: "demo", LLM_API_KEY: "stub" };
+  t.after(() => {
+    process.env = prev;
+  });
+  const call = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      choices: [
+        { message: { content: "```json\n" + JSON.stringify(patch) + "\n```" } },
+      ],
+    }),
+  );
+  const data = await (await run(update)).json();
+  assert.equal(data.changes.length, 3);
+  assert.equal(call.mock.callCount(), 1);
+});

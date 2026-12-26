@@ -35,7 +35,9 @@ export default function ReportView({
         className="reportNotes"
         open={result.review === "failed" || !!result.removedInterference}
       >
-        <summary>{mock ? "Mock 演示" : "模型分析"} · 查看校验说明</summary>
+        <summary>
+          {mock ? "Mock 演示 · 占位数据" : "模型分析"} · 查看校验说明
+        </summary>
         <div className={mock ? "notice demo" : "notice"} role="status">
           {mock
             ? "Mock 演示 · 仅摘录原文展示结构，未调用模型。"
@@ -96,7 +98,18 @@ export default function ReportView({
                     )}
                   </>
                 )}
-                {displayText(item.text, item.refs)}
+                {key === "questions" && !("reason" in item) && (
+                  <b className="tag">
+                    {/^系统建议/.test(item.text) ? "系统建议" : "材料未确认"}
+                  </b>
+                )}
+                {key === "actions" && /^系统建议/.test(item.text) && (
+                  <b className="tag">系统建议</b>
+                )}
+                {displayText(
+                  item.text.replace(/^系统建议[：: ]*/, ""),
+                  item.refs,
+                )}
                 {"reason" in item && (
                   <div className="meta">理由　{item.reason}</div>
                 )}

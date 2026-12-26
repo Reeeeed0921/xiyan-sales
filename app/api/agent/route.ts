@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { checkAccess } from "../../../lib/access";
 import { checkPromises, findGaps, splitSentences } from "../../../lib/agent";
-import { appendMaterial, updateReport } from "../../../lib/increment";
+import {
+  appendMaterial,
+  updateReport,
+  updateFailure,
+} from "../../../lib/increment";
 import { splitEvidence, sources } from "../../../lib/evidence";
 import { configured } from "../../../lib/model";
 import { reportSchema, requestSchema } from "../../../lib/schema";
@@ -27,8 +31,7 @@ const schema = z.strictObject({
 export async function POST(request: Request) {
   const denied = checkAccess(request);
   if (denied) return denied;
-  if (!configured())
-    return Response.json({ error: "未配置 API Key" }, { status: 503 });
+
   const parsed = schema.safeParse(await request.json().catch(() => null));
   const invalid = () =>
     Response.json(
@@ -37,6 +40,8 @@ export async function POST(request: Request) {
     );
   if (!parsed.success) return invalid();
   const { context, task } = parsed.data;
+  if (!configured() && task.kind !== "update")
+    return Response.json({ error: "未配置 API Key" }, { status: 503 });
   const evidence = splitEvidence(context.scene, context.materials);
   if (!evidence.length || evidence.length > 600) return invalid();
   const { report, removed } = validateReport(parsed.data.report, evidence);
@@ -46,12 +51,23 @@ export async function POST(request: Request) {
       case "update": {
         const delta = appendMaterial(context, task.source, task.text, evidence);
         if (!delta) return invalid();
-        const change = await updateReport(report, delta.evidence, delta.added);
-        return Response.json({
-          ...change,
-          materials: delta.materials,
-          added: delta.added,
-        });
+        const stored = { materials: delta.materials, added: delta.added };
+        try {
+          if (!configured()) throw new TypeError();
+          const change = await updateReport(
+            report,
+            delta.evidence,
+            delta.added,
+          );
+          return Response.json({ ...change, ...stored });
+        } catch (error) {
+          return Response.json({
+            ...stored,
+            changes: [],
+            result: validateReport(report, delta.evidence),
+            manual: updateFailure(error),
+          });
+        }
       }
       case "gaps":
         return Response.json(await findGaps(evidence, report));
@@ -67,9 +83,9 @@ export async function POST(request: Request) {
         });
       }
     }
-  } catch {
+  } catch (error) {
     return Response.json(
-      { error: "模型未返回可核验的结果，请重试。原报告未更改。" },
+      { error: updateFailure(error) + "，请重试。原报告未更改。" },
       { status: 502 },
     );
   }

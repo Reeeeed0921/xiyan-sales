@@ -17,6 +17,7 @@ export class AnalysisError extends Error {
     readonly upstream?: UpstreamError,
   ) {
     super(message);
+    this.name = "AnalysisError";
   }
 }
 
@@ -61,48 +62,56 @@ async function complete(
   retry: boolean,
   correction?: Correction,
   items?: ReturnType<typeof reviewItems>,
+  signal?: AbortSignal,
 ): Promise<string> {
   const rows = evidence.map(({ text, clean, ...meta }) => ({
     ...meta,
     text: clean || text,
   }));
-  return requestCompletion([
-    {
-      role: "system",
-      content: items
-        ? reviewPrompt
-        : systemPrompt +
-          "\n生成前核对清单（证据索引）" +
-          JSON.stringify(checklist(evidence)),
-    },
-    {
-      role: "user",
-      content: JSON.stringify(items ? { evidence: rows, items } : rows),
-    },
-    ...(retry && correction
-      ? [
-          { role: "assistant", content: correction.previous },
-          {
-            role: "user",
-            content:
-              "上次输出校验失败。仅修复下列结构问题，保留有依据的事实。返回完整五个数组的 JSON 对象，不要代码围栏。错误详情：" +
-              correction.issues,
-          },
-        ]
-      : []),
-  ]);
+  return requestCompletion(
+    [
+      {
+        role: "system",
+        content: items
+          ? reviewPrompt
+          : systemPrompt +
+            "\n生成前核对清单（证据索引）" +
+            JSON.stringify(checklist(evidence)),
+      },
+      {
+        role: "user",
+        content: JSON.stringify(items ? { evidence: rows, items } : rows),
+      },
+      ...(retry && correction
+        ? [
+            { role: "assistant", content: correction.previous },
+            {
+              role: "user",
+              content:
+                "上次输出校验失败。仅修复下列结构问题，保留有依据的事实。返回完整五个数组的 JSON 对象，不要代码围栏。错误详情：" +
+                correction.issues,
+            },
+          ]
+        : []),
+    ],
+    signal,
+  );
 }
 
 export async function requestCompletion(
   messages: { role: string; content: string }[],
+  signal?: AbortSignal,
 ) {
   const base = (
     process.env.LLM_BASE_URL || "https://open.bigmodel.cn/api/paas/v4"
   ).replace(/\/+$/, "");
   const model = process.env.LLM_MODEL?.trim() || "glm-4.7-flash";
+  const timeout = AbortSignal.timeout(
+    model === "glm-5.3-flash" ? 240_000 : 90_000,
+  );
   const response = await fetch(base + "/chat/completions", {
     method: "POST",
-    signal: AbortSignal.timeout(model === "glm-5.3-flash" ? 240_000 : 90_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     redirect: "error",
     headers: {
       "Content-Type": "application/json",
@@ -128,15 +137,30 @@ export async function analyze(
   evidence: Evidence[],
   call = complete,
   progress?: (step: number) => void,
+  signal?: AbortSignal,
 ) {
   let correction: Correction | undefined;
   for (let attempt = 1; attempt <= 3; attempt++) {
     let previous = "";
     try {
-      previous = await call(evidence, attempt > 1, correction);
+      signal?.throwIfAborted();
+      previous = await call(
+        evidence,
+        attempt > 1,
+        correction,
+        undefined,
+        signal,
+      );
       const result = validateReport(JSON.parse(previous), evidence);
       progress?.(2);
-      const reviewed = await reviewDraft(evidence, result, attempt, call);
+      const reviewed = await reviewDraft(
+        evidence,
+        result,
+        attempt,
+        call,
+        signal,
+      );
+      signal?.throwIfAborted();
       progress?.(3);
       const final = validateReport(
         isolateNumbers(completeCoverage(reviewed.report, evidence), evidence),
@@ -180,11 +204,12 @@ export async function reviewDraft(
   result: Result,
   attempt: number,
   call = complete,
+  signal?: AbortSignal,
 ) {
   const items = reviewItems(result);
   if (attempt === 3 || !items.length) return { ...result, attempts: attempt };
   try {
-    const raw = await call(evidence, false, undefined, items);
+    const raw = await call(evidence, false, undefined, items, signal);
     return {
       ...applyReview(result, evidence, JSON.parse(raw)),
       attempts: attempt,
