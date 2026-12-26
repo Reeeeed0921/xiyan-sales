@@ -26,21 +26,26 @@ export interface Change {
 }
 const keys = section.options;
 function resolvedQuestion(text: string, op: string) {
+  // "推翻" closes the original question. Quoted descriptions of that
+  // question may still contain words such as "需核实" or "未确认".
   const current = text
-    .replace(/原[“「][^”」]+[”」]/g, "")
+    .replace(/[“「"][^”」"]+[”」"]/g, "")
     .replace(
       /(?:不再需要|不再|无需|不用|不需要)(?:再)?(?:向.{1,10}?)?(?:核实|确认|询问)/g,
       "已解决",
     );
   if (
-    /仍需|尚需|还需|需再|待定|尚未|未定|未明确|未确认|待核|待确认|是否|能否|何时|[?？]|(?:需|要).{0,10}(?:核实|确认)/.test(
+    /仍需|尚需|还需|仍待|尚待|仍未|尚未|需另|(?:但|另有|不过|其中)[^。；]{0,50}(?:未定|待定|未明确|需|待|未确认|是否|能否|何时|[?？])/.test(
       current,
     )
   )
     return false;
+  if (op === "推翻") return true;
   return (
-    op === "推翻" ||
     /已(?:由.{1,10})?(?:确认|确定|明确|解决|取消|撤销|核实)|事项取消|不再适用/.test(
+      current,
+    ) &&
+    !/(?:[，。；]|^)[^。；，]*(?:待核|未确认|待确认|需再|需向|未定|待定|未明确|是否|能否|何时|[?？])/.test(
       current,
     )
   );
@@ -288,7 +293,7 @@ export function updateReport(
     report[key].map((item, i) => ({ id: key + ":" + i, ...item })),
   );
   return structured(
-    `对本次新增证据 added 做增量分析。只返回直接受影响的条目，禁止重写整份报告、润色、改变无关内容。逐项对照旧项目卡 audit；范围、日期等被推翻时必须同步修改对应 audit（保留 field，status 需更新，text 明写原值、当前范围和排除项）。没有变化的原 audit 的 id 全放 unchangedAudit。核对 needs、facts、questions、actions，新事实新增到 facts，旧原话作为历史保留，逐条核对原 questions，已解决或取消的问题必须用 op 推翻加原 id、item:null 删除，部分解决则修改为仍未确认的部分。新增未决事项用新增，不能只写在 facts 中。失效动作推翻删除。不得依据消息来源推测发送渠道，原文未指定写需先确认。销售推测不得改写为客户事实，不用作对账依据，串扰只进入 questions。客户明确取消、撤回、否定原范围或旧值失效时，旧结论（包括 audit）标推翻，item 写替代条目。只补充细节且不否定原意时才标修改。不要因新材料无关地追加动作或重新追问已确认事项。正文不写证据编号。无关或重复可返回空 changes。
+    `对本次新增证据 added 做增量分析。只返回直接受影响的条目，禁止重写整份报告、润色、改变无关内容。逐项对照旧项目卡 audit；范围、日期等被推翻时必须同步修改对应 audit（保留 field，status 需更新，text 明写原值、当前范围和排除项）。没有变化的原 audit 的 id 全放 unchangedAudit。核对 needs、facts、questions、actions，新事实新增到 facts，旧原话作为历史保留，逐条核对原 questions，已解决或取消的问题必须用 op 推翻加原 id、item:null 删除，部分解决必须用修改保留仍未确认的部分，questions 的推翻代表整条问题已关闭，不能用推翻表示部分变化。新增未决事项用新增，不能只写在 facts 中。失效动作推翻删除。不得依据消息来源推测发送渠道，原文未指定写需先确认。销售推测不得改写为客户事实，不用作对账依据，串扰只进入 questions。客户明确取消、撤回、否定原范围或旧值失效时，旧结论（包括 audit）标推翻，item 写替代条目。只补充细节且不否定原意时才标修改。不要因新材料无关地追加动作或重新追问已确认事项。正文不写证据编号。无关或重复可返回空 changes。
 严格格式 {"unchangedAudit":["audit:0"],"changes":[{"section":"needs","op":"修改","id":"needs:0","refs":["新增证据编号"],"item":{"text":"更新后的整条结论"}}]}。section 取 needs/facts/audit/questions/actions。op 为 新增/修改/推翻。id 精确复制 entries 的原 id，每个只能改一次；新增填 null。refs 放在 item 外，必须至少引用一个 added 中的编号，需要时补引其他原文，系统自动保留被修改条目的旧引用。item 仅放更新字段，推翻可放替代条目或 null 表示删除；audit 不可删除。新增时 item 必填 text；facts 另填 type（客户原话/销售推测/未确认/互相冲突/沟通记录）及 role（客户/销售/内部同事/第三方/未确认），audit 另填 field、status（保留/需更新/存疑），actions 另填 target、time、channel、constraints；questions 除疑似串扰需 type 和 reason 外只填 text。不得使用其他字段。`,
     { evidence, added, entries },
     (raw) => applyIncrement(readPatch(raw, report), report, evidence, added),

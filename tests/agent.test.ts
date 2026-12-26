@@ -429,6 +429,12 @@ test("模型推翻问题却返回已解决说明时仅留在对比中，部分�
     );
   const closed = apply("范围已由客户确认，原“需向内部核实范围”事项取消。");
   assert.equal(closed.result.report.questions.length, 0);
+  for (const text of [
+    "原问题“负责人需向内部核实”已由对方明确取消，负责人已确定，无需再核实。",
+    "此前未明确的责任方已确认。",
+    "原先是否安排的问题已取消。",
+  ])
+    assert.equal(apply(text).result.report.questions.length, 0);
   assert.match(closed.changes[0].after!.text, /取消/);
   assert.equal(
     apply("范围已确认，但南岸排期仍需核实。").result.report.questions.length,
