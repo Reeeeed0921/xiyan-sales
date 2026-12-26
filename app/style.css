@@ -1654,3 +1654,47 @@ body {
     gap: 4px;
   }
 }
+[data-tool] {
+  scroll-margin-top: 104px;
+  scroll-margin-bottom: 225px;
+}
+.messageDraft p {
+  margin: 16px 0;
+  white-space: pre-wrap;
+}
+.channelPick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.channelPick select {
+  background: #f1f6ff;
+  color: #164b93;
+  border: 1px solid #9fbce1;
+  font-size: 15px;
+  font-weight: 600;
+}
+.stream:not(.start) {
+  padding-bottom: 0;
+}
+.stream:not(.start) .dock {
+  margin-top: 0;
+}
+.remaining {
+  width: 100%;
+}
+.remaining summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+.remaining summary:after {
+  content: " ﹀";
+}
+.remaining[open] summary:after {
+  content: " ︿";
+}
+.remaining[open] > * + * {
+  margin-top: 12px;
+}

@@ -59,7 +59,13 @@ export default function ReportView({
         </div>
       </details>
       {(Object.keys(sections) as (keyof Report)[]).map((key, i) => (
-        <details className="chapter" id={key} key={key} open={i === 0}>
+        <details
+          data-tool={key === "actions" ? "draft" : "report"}
+          className="chapter"
+          id={key}
+          key={key}
+          open={i === 0}
+        >
           <summary>
             <h3>
               <span>0{i + 1}</span>

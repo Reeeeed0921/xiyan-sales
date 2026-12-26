@@ -42,7 +42,7 @@ test("固定五节展示，串扰理由和存疑数量就地显示", () => {
   const html = renderToStaticMarkup(
     createElement(ReportView, { result, evidence, mock: false }),
   );
-  assert.equal(html.match(/<section>/g)?.length, 5);
+  assert.equal(html.match(/class="chapter"/g)?.length, 5);
   assert.match(
     html,
     /客户真正要什么.*事实清单.*项目卡对账.*未确认事项清单.*疑似串扰.*客户不同.*下一步动作/s,
@@ -77,12 +77,8 @@ test("仅 Mock 隐藏对账存疑标签，保留条目与证据", () => {
 test("工作台初始状态保留四个引导入口，提供生成跳转且不显示过期徽标", async () => {
   const { default: Home } = await import("../app/page");
   const html = renderToStaticMarkup(createElement(Home));
-  const nav = html.match(/<nav[^>]*>(.*?)<\/nav>/s)?.[1] ?? "";
-  assert.equal(nav.match(/data-locked="true"/g)?.length, 4);
-  assert.match(nav, /报告.*追问助手.*承诺体检.*信息缺口.*增量更新/s);
-  assert.match(
-    html,
-    /材料已就绪，生成报告后可查看分析结论和证据。<\/p>.*前往生成报告/s,
-  );
+  assert.match(html, /分析新拜访.*准备跟进话术.*检查承诺风险.*信息缺口/s);
+  assert.match(html, /向汐眼提问/);
+  assert.match(html, /生成报告后查看销售概览/);
   assert.doesNotMatch(html, /class="gapBadge"/);
 });

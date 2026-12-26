@@ -11,6 +11,7 @@ import {
 import { mockReport } from "../lib/mock";
 import type { Gaps } from "../lib/agent";
 import type { Result } from "../lib/validator";
+import { appendCard, type Card, type Item } from "./timeline";
 import Agent, { type Update } from "./agent";
 import { Composer, Icon, Wave } from "./workspace";
 import Assistant from "./assistant";
@@ -20,7 +21,7 @@ const views = {
   draft: "准备跟进话术",
   chat: "追问助手",
   check: "检查承诺风险",
-  gaps: "看待确认事项",
+  gaps: "信息缺口",
   update: "增量更新",
 };
 type View = keyof typeof views;
@@ -109,8 +110,9 @@ export default function Home() {
   const [drawer, setDrawer] = useState(false);
   const [question, setQuestion] = useState("");
   const [risk, setRisk] = useState<number | null>(null);
-  type Tool = "gaps" | "check" | "update";
-  const [cards, setCards] = useState<Tool[]>([]);
+  const sequence = useRef(0);
+  const jumpPosition = useRef<number | null>(null);
+  const [cards, setCards] = useState<Card[]>([]);
   const [guide, setGuide] = useState(false);
   function openProjects() {
     setDrawer(true);
@@ -147,6 +149,36 @@ export default function Home() {
     : undefined;
 
   const waiting = "正在生成报告，请稍候…";
+  function append(item: Item) {
+    const id = ++sequence.current;
+    const card = { ...item, id };
+    setCards((old) => appendCard(old, card, gaps));
+    setView(
+      item.kind === "checked"
+        ? "check"
+        : item.kind === "diff"
+          ? "update"
+          : item.kind,
+    );
+    requestAnimationFrame(() => {
+      const entry = document.getElementById("entry-" + id);
+      if (entry) {
+        entry.scrollIntoView({ block: "start" });
+        jumpPosition.current = window.scrollY;
+      }
+    });
+    return id;
+  }
+  function finishMessage(
+    id: number,
+    patch: { answer?: import("./timeline").Reply; error?: string },
+  ) {
+    setCards((old) =>
+      old.map((c) =>
+        c.id === id && c.kind === "chat" ? { ...c, ...patch } : c,
+      ),
+    );
+  }
   function navigate(next: View) {
     setDrawer(false);
     setView(next);
@@ -158,10 +190,12 @@ export default function Home() {
     reveal(next);
   }
   function reveal(next: View) {
-    if (next === "gaps" || next === "check" || next === "update")
-      setCards((old) => (old.includes(next) ? old : [...old, next]));
+    if (!mock && (next === "gaps" || next === "check" || next === "update"))
+      append({ kind: next });
     requestAnimationFrame(() => {
       if (next === "chat") {
+        window.scrollTo(0, document.body.scrollHeight);
+        jumpPosition.current = window.scrollY;
         document
           .querySelector<HTMLTextAreaElement>(".promptBox textarea")
           ?.focus();
@@ -175,6 +209,7 @@ export default function Home() {
             ) ?? document.getElementById("tool"));
       if (el instanceof HTMLDetailsElement) el.open = true;
       el?.scrollIntoView({ block: "start" });
+      jumpPosition.current = window.scrollY;
     });
   }
   function allowDiscard() {
@@ -354,28 +389,58 @@ export default function Home() {
     }
   }
 
+  useEffect(() => {
+    if (!result) return;
+    const sync = () => {
+      if (jumpPosition.current === window.scrollY) return;
+      jumpPosition.current = null;
+      const line = Math.min(window.innerHeight * 0.4, 300);
+      const entries = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-tool]"),
+      );
+      const active =
+        window.scrollY + window.innerHeight >=
+        document.documentElement.scrollHeight - 2
+          ? entries.at(-1)
+          : entries.filter((e) => e.getBoundingClientRect().top <= line).at(-1);
+      if (active) setView(active.dataset.tool as View);
+    };
+    window.addEventListener("scroll", sync, { passive: true });
+    return () => window.removeEventListener("scroll", sync);
+  }, [result]);
+  useEffect(() => {
+    const active = document.querySelector<HTMLElement>(
+      '.tools [aria-pressed="true"]',
+    );
+    if (active && active.parentElement)
+      active.parentElement.scrollLeft =
+        active.offsetLeft - active.parentElement.offsetLeft - 80;
+  }, [view, result]);
   const controls = (
     <div className="tools">
-      {(["report", "draft", "check", "gaps", "update"] as const).map((k) => (
-        <button
-          type="button"
-          key={k}
-          aria-pressed={view === k}
-          onClick={() => navigate(k)}
-        >
-          <Icon name={k} />
-          {
+      {(["report", "chat", "draft", "check", "gaps", "update"] as const).map(
+        (k) => (
+          <button
+            type="button"
+            key={k}
+            aria-pressed={view === k}
+            onClick={() => navigate(k)}
+          >
+            <Icon name={k} />
             {
-              report: "报告",
-              draft: "跟进话术",
-              check: "承诺体检",
-              gaps: "信息缺口",
-              update: "增量更新",
-            }[k]
-          }
-          {k === "gaps" && gapCount !== undefined && !mock && " " + gapCount}
-        </button>
-      ))}
+              {
+                report: "报告",
+                chat: "追问",
+                draft: "跟进话术",
+                check: "承诺体检",
+                gaps: "信息缺口",
+                update: "增量更新",
+              }[k]
+            }
+            {k === "gaps" && gapCount !== undefined && !mock && " " + gapCount}
+          </button>
+        ),
+      )}
     </div>
   );
   return (
@@ -715,7 +780,9 @@ export default function Home() {
                     />
                   </>
                 }
-                key={"assistant-" + evidence.length}
+                cards={cards}
+                append={append}
+                finishMessage={finishMessage}
                 result={result}
                 evidence={evidence}
                 mock={mock}
@@ -723,60 +790,57 @@ export default function Home() {
                 codeRef={accessCode}
                 requiresCode={requiresCode}
               >
-                <div id="tool">
-                  {modelOnly(view) && (
-                    <div className="assistantGuide">
-                      <p role="status">
-                        当前为 Mock
-                        占位演示。请切换到模型分析并生成报告，再使用此功能。
-                      </p>
-                      <button className="primary" onClick={goToGenerate}>
-                        切换到模型分析
-                      </button>
-                    </div>
-                  )}
-                  {!mock && (
-                    <Agent
-                      cards={cards}
-                      onRisk={setRisk}
-                      gaps={gaps}
-                      setGaps={setGaps}
-                      tab={
-                        view === "report" || view === "chat" || view === "draft"
-                          ? null
-                          : view
-                      }
-                      key={"agent-" + evidence.length}
-                      scene={scene}
-                      materials={materials}
-                      result={result}
-                      evidence={evidence}
-                      codeRef={accessCode}
-                      last={last}
-                      onUpdate={(update) => {
-                        setDrafts((prev) => ({
-                          ...prev,
-                          [scene]: update.materials,
-                        }));
-                        setQuestion("");
-                        setSource(update.source);
-                        setGaps(
-                          update.manual ? update.previousGaps : undefined,
-                        );
-                        setCards(["update"]);
-                        setView("update");
-                        setLast(update);
-                        requestAnimationFrame(() =>
-                          document
-                            .getElementById("tool-update")
-                            ?.scrollIntoView({ block: "start" }),
-                        );
-                        setRisk(null);
-                        setResult(update.result);
-                      }}
-                    />
-                  )}
-                </div>
+                {(renderMessage) => (
+                  <div id="tool">
+                    {modelOnly(view) && (
+                      <div className="assistantGuide">
+                        <p role="status">
+                          当前为 Mock
+                          占位演示。请切换到模型分析并生成报告，再使用此功能。
+                        </p>
+                        <button className="primary" onClick={goToGenerate}>
+                          切换到模型分析
+                        </button>
+                      </div>
+                    )}
+                    {!mock && (
+                      <Agent
+                        cards={cards}
+                        onRisk={setRisk}
+                        gaps={gaps}
+                        setGaps={setGaps}
+                        tab={
+                          view === "report" ||
+                          view === "chat" ||
+                          view === "draft"
+                            ? null
+                            : view
+                        }
+                        renderMessage={renderMessage}
+                        append={append}
+                        scene={scene}
+                        materials={materials}
+                        result={result}
+                        evidence={evidence}
+                        codeRef={accessCode}
+                        last={last}
+                        onUpdate={(update) => {
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [scene]: update.materials,
+                          }));
+                          setSource(update.source);
+                          setGaps(
+                            update.manual ? update.previousGaps : undefined,
+                          );
+                          append({ kind: "diff", update });
+                          setLast(update);
+                          setResult(update.result);
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
               </Assistant>
             </>
           ) : (

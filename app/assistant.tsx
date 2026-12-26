@@ -4,13 +4,7 @@ import type { Evidence, Materials, Scene } from "../lib/evidence";
 import type { Result } from "../lib/validator";
 import ReportView, { References } from "./report";
 
-type Reply = {
-  points?: { text: string; refs: string[] }[];
-  text: string;
-  refs: string[];
-  unconfirmed?: boolean;
-};
-type Turn = Reply & { question: string };
+import type { Card, Item, Reply } from "./timeline";
 type Task = { action: number } | { question: string };
 import { questions, internalAction } from "../lib/followup";
 
@@ -22,6 +16,9 @@ export default function Assistant({
   controls,
   heading,
   children,
+  cards,
+  append,
+  finishMessage,
   context,
   evidence,
   result,
@@ -35,7 +32,13 @@ export default function Assistant({
   open: () => void;
   controls: React.ReactNode;
   heading: React.ReactNode;
-  children: React.ReactNode;
+  children: (renderMessage: (c: Card) => React.ReactNode) => React.ReactNode;
+  cards: Card[];
+  append: (item: Item) => number;
+  finishMessage: (
+    id: number,
+    patch: { answer?: Reply; error?: string },
+  ) => void;
   context: { scene: Scene; materials: Materials };
   evidence: Evidence[];
   result: Result;
@@ -43,9 +46,12 @@ export default function Assistant({
   requiresCode: boolean;
   codeRef: RefObject<string>;
 }) {
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [drafts, setDrafts] = useState<Record<number, Reply>>({});
-  const copiedText = useRef("");
+  const turns = cards.flatMap((c) =>
+    c.kind === "chat" && c.answer
+      ? [{ question: c.question, ...c.answer }]
+      : [],
+  );
+  const [copiedId, setCopiedId] = useState(0);
   const [copy, setCopy] = useState("");
 
   const [pending, setPending] = useState<Task | null>(null);
@@ -54,7 +60,7 @@ export default function Assistant({
   const retry = useRef<Task | null>(null);
   const [accessError, setAccessError] = useState("");
   const index = new Map(evidence.map((e) => [e.id, e]));
-  const asking = pending && "question" in pending;
+
   function unlock(task: Task, message = "") {
     retry.current = task;
     setAccessError(message);
@@ -64,10 +70,10 @@ export default function Assistant({
     if (pending) return;
     if (requiresCode && !token) return unlock(task);
     setPending(task);
-    if ("question" in task)
-      requestAnimationFrame(() =>
-        window.scrollTo(0, document.body.scrollHeight),
-      );
+    const messageId =
+      "question" in task
+        ? append({ kind: "chat", question: task.question })
+        : null;
     setError(undefined);
     setCopy("");
     try {
@@ -100,6 +106,8 @@ export default function Assistant({
       const data = await response.json().catch(() => null);
       if (response.status === 403) {
         codeRef.current = "";
+        if (messageId)
+          finishMessage(messageId, { error: "需要重新输入访问码" });
         return unlock(task, data?.error || "请重新输入访问码");
       }
       if (
@@ -119,37 +127,33 @@ export default function Assistant({
         );
       }
       codeRef.current = token;
-      if ("action" in task) setDrafts({ ...drafts, [task.action]: data });
-      else {
-        setTurns([...turns, { ...task, ...data }]);
+      if ("action" in task) {
+        const a = result.report.actions[task.action];
+        append({
+          kind: "draft",
+          target: a.target,
+          internal: internalAction(a),
+          answer: data,
+        });
+      } else {
+        finishMessage(messageId!, { answer: data });
         if (input.trim() === task.question) setInput("");
       }
     } catch (err) {
-      setError({
-        action: "action" in task ? task.action : undefined,
-        message:
-          err instanceof Error && err.name === "TimeoutError"
-            ? "等待响应超时，请重试。"
-            : err instanceof Error && err.message
-              ? err.message
-              : "请求失败，请重试。",
-      });
+      const message =
+        err instanceof Error && err.name === "TimeoutError"
+          ? "等待响应超时，请重试。"
+          : err instanceof Error && err.message
+            ? err.message
+            : "请求失败，请重试。";
+      if (messageId) finishMessage(messageId, { error: message });
+      else if ("action" in task) setError({ action: task.action, message });
     } finally {
       setPending(null);
-      if ("question" in task)
-        requestAnimationFrame(() =>
-          window.scrollTo(0, document.body.scrollHeight),
-        );
-      if ("action" in task)
-        requestAnimationFrame(() => {
-          document
-            .getElementById("draft-" + task.action)
-            ?.scrollIntoView({ block: "nearest" });
-        });
     }
   }
-  async function copyDraft(text: string) {
-    copiedText.current = text;
+  async function copyDraft(id: number, text: string) {
+    setCopiedId(id);
     try {
       await navigator.clipboard.writeText(text);
       setCopy("已复制");
@@ -157,22 +161,80 @@ export default function Assistant({
       setCopy("请手动复制");
     }
   }
+  function renderMessage(card: Card) {
+    if (card.kind !== "draft" && card.kind !== "chat") return null;
+    const turn = card.answer;
+    return (
+      <div
+        key={card.id}
+        id={"entry-" + card.id}
+        data-tool={card.kind}
+        className={card.kind === "draft" ? "flowCard messageDraft" : "turn"}
+        aria-live="polite"
+      >
+        {card.kind === "chat" ? (
+          <>
+            <p className="ask">{card.question}</p>
+            {card.error ? (
+              <p role="alert">{card.error}</p>
+            ) : (
+              !turn && <p className="muted">正在核对原文…</p>
+            )}
+          </>
+        ) : (
+          <div className="line">
+            <div>
+              <strong>{card.internal ? "内部消息草稿" : "微信跟进草稿"}</strong>
+              <small>
+                收件人 · {card.internal ? "内部" : "客户"} · {card.target}
+              </small>
+            </div>
+            <button onClick={() => copyDraft(card.id, card.answer.text)}>
+              {copy && copiedId === card.id ? copy : "复制"}
+            </button>
+          </div>
+        )}
+        {turn && (
+          <>
+            {turn.points?.length ? (
+              turn.points.map((point, k) => (
+                <div key={k}>
+                  <p>{point.text}</p>
+                  <References refs={point.refs} index={index} />
+                </div>
+              ))
+            ) : (
+              <>
+                <p>{turn.text}</p>
+                <References refs={turn.refs} index={index} />
+              </>
+            )}
+            {turn.unconfirmed && <small>已核查片段，仅供对照</small>}
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <>
-      <div className="flowCard" id="analysis">
+      <div className="flowCard" id="analysis" data-tool="report">
         {heading}
         <ReportView
           result={result}
           evidence={evidence}
           mock={mock}
           renderAction={(action) => {
-            const draft = drafts[action];
+            const recipient = result.report.actions[action];
             const label = internalAction(result.report.actions[action])
               ? "内部消息草稿"
               : "微信跟进草稿";
             return (
               <>
                 <div id={"draft-" + action} aria-live="polite">
+                  <small>
+                    收件人 · {internalAction(recipient) ? "内部" : "客户"} ·{" "}
+                    {recipient.target}
+                  </small>
                   <button
                     type="button"
                     className="draftButton"
@@ -183,28 +245,10 @@ export default function Assistant({
                       ? "正在生成…"
                       : error?.action === action
                         ? "重试生成草稿"
-                        : draft
-                          ? "重新生成草稿"
-                          : "生成" + label}
+                        : "生成" + label}
                   </button>
                   {error?.action === action && (
                     <p role="alert">{error.message}</p>
-                  )}
-                  {draft && (
-                    <div className="draft">
-                      <div className="line">
-                        <strong>
-                          {error?.action === action ? "上次草稿" : label}
-                        </strong>
-                        <button onClick={() => copyDraft(draft.text)}>
-                          {copy && draft.text === copiedText.current
-                            ? copy
-                            : "复制"}
-                        </button>
-                      </div>
-                      <p>{draft.text}</p>
-                      <References refs={draft.refs} index={index} />
-                    </div>
                   )}
                 </div>
               </>
@@ -212,39 +256,9 @@ export default function Assistant({
           }}
         />
       </div>
-      {children}
+      {children(renderMessage)}
       <div id="assistant">
-        {mock && <small>Mock 演示</small>}
-        <div aria-live="polite">
-          {turns.map((turn, i) => (
-            <div key={i} className="turn">
-              <p className="ask">{turn.question}</p>
-              {turn.points?.length ? (
-                turn.points.map((point, k) => (
-                  <div key={k}>
-                    <p>{point.text}</p>
-                    <References refs={point.refs} index={index} />
-                  </div>
-                ))
-              ) : (
-                <p>{turn.text}</p>
-              )}
-              {turn.unconfirmed && <small>已核查片段，仅供对照</small>}
-              {!turn.points?.length && (
-                <References refs={turn.refs} index={index} />
-              )}
-            </div>
-          ))}
-          {asking && (
-            <div className="turn">
-              <p className="ask">{pending.question}</p>
-              <p className="muted">正在核对原文…</p>
-            </div>
-          )}
-          {error && error.action === undefined && (
-            <p role="alert">{error.message}</p>
-          )}
-        </div>
+        {mock && cards.map(renderMessage)}
         <div className="suggestions">
           {questions.map((question) => (
             <button
