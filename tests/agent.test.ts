@@ -416,3 +416,22 @@ test("增量新增与解决问题按合并后清单计数", () => {
   );
   assert.equal(latest.result.report.questions.length, 1);
 });
+test("模型推翻问题却返回已解决说明时仅留在对比中，部分解决继续计数", () => {
+  const apply = (text: string) =>
+    applyIncrement(
+      {
+        changes: [{ ...patch.changes[2], item: { text } }],
+        unchangedAudit: ["audit:0"],
+      },
+      report,
+      delta.evidence,
+      refs,
+    );
+  const closed = apply("范围已由客户确认，原“需向内部核实范围”事项取消。");
+  assert.equal(closed.result.report.questions.length, 0);
+  assert.match(closed.changes[0].after!.text, /取消/);
+  assert.equal(
+    apply("范围已确认，但南岸排期仍需核实。").result.report.questions.length,
+    1,
+  );
+});

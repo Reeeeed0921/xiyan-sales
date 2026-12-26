@@ -25,6 +25,27 @@ export interface Change {
   refs: string[];
 }
 const keys = section.options;
+function resolvedQuestion(text: string, op: string) {
+  const current = text
+    .replace(/原[“「][^”」]+[”」]/g, "")
+    .replace(
+      /(?:不再需要|不再|无需|不用|不需要)(?:再)?(?:向.{1,10}?)?(?:核实|确认|询问)/g,
+      "已解决",
+    );
+  if (
+    /仍需|尚需|还需|需再|待定|尚未|未定|未明确|未确认|待核|待确认|是否|能否|何时|[?？]|(?:需|要).{0,10}(?:核实|确认)/.test(
+      current,
+    )
+  )
+    return false;
+  return (
+    op === "推翻" ||
+    /已(?:由.{1,10})?(?:确认|确定|明确|解决|取消|撤销|核实)|事项取消|不再适用/.test(
+      current,
+    )
+  );
+}
+
 export function applyIncrement(
   raw: unknown,
   report: Report,
@@ -95,6 +116,20 @@ export function applyIncrement(
         inline.every((ref) => merged.includes(ref)),
         "正文证据必须包含在 refs 中",
       );
+    }
+    // Models sometimes return the resolution in item instead of null. Keep
+    // that explanation in the diff, never as another open question.
+    const closed =
+      key === "questions" &&
+      before &&
+      after &&
+      !("reason" in before) &&
+      !("reason" in after) &&
+      resolvedQuestion(after.text, op);
+    if (closed) {
+      patches.set(id!, null);
+      diff.push({ section: key, op: "推翻", before, after, refs: merged });
+      continue;
     }
     if (add) additions[key].push(after!);
     else patches.set(id!, after ?? null);

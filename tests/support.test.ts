@@ -292,3 +292,9 @@ test("动作正文与渠道字段同步剔除未指定的具体方式", () => {
   assert.equal(result.report.actions[0].channel, "微信");
   assert.equal(result.report.actions[0].text, "通过微信答复");
 });
+test("口语中的一个答复不算数量，设备数量仍须有依据", async () => {
+  const { numericTokens } = await import("../lib/support");
+  assert.deepEqual(numericTokens("给您一个反馈、一个答复，再核实一个设备"), [
+    "1个",
+  ]);
+});
