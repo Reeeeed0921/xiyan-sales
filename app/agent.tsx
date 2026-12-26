@@ -111,6 +111,8 @@ function ChangeLines({ item }: { item: Change }) {
 }
 
 export default function Agent({
+  cards,
+  onRisk,
   gaps,
   setGaps,
   tab,
@@ -122,6 +124,8 @@ export default function Agent({
   last,
   onUpdate,
 }: {
+  cards: Task["kind"][];
+  onRisk: (n: number | null) => void;
   gaps: Gaps | undefined;
   setGaps: (gaps: Gaps | undefined) => void;
   tab: Task["kind"] | null;
@@ -216,6 +220,7 @@ export default function Agent({
     setErrors((prev) => ({ ...prev, [task.kind]: undefined }));
     if (task.kind === "check") {
       setChecks([]);
+      onRisk(null);
       setCopyStatus("复制整段");
     }
     const signal = controller.current?.signal;
@@ -229,8 +234,12 @@ export default function Agent({
         signal,
       );
       if (signal?.aborted) return;
-      if (task.kind === "check") setChecks(data.checks);
-      else {
+      if (task.kind === "check") {
+        setChecks(data.checks);
+        onRisk(
+          (data.checks as Check[]).reduce((n, row) => n + row.risks.length, 0),
+        );
+      } else {
         const previousGaps = gaps ?? (await gapRequest.current);
         if (signal?.aborted) return;
         onUpdate({
@@ -287,31 +296,31 @@ export default function Agent({
     setRefresh((v) => v + 1);
   }
   return (
-    <div className="agent" hidden={!tab}>
-      {tab && (
-        <div className="agentPanel">
-          {locked && (
-            <form
-              className="composer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                codeRef.current = String(
-                  new FormData(e.currentTarget).get("code") ?? "",
-                ).trim();
-                setLocked(false);
-                reload();
-              }}
-            >
-              <input
-                name="code"
-                type="password"
-                required
-                aria-label="重新输入访问码"
-                placeholder="重新输入访问码"
-              />
-              <button>验证</button>
-            </form>
-          )}
+    <div className="agent">
+      {locked && tab && (
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            codeRef.current = String(
+              new FormData(e.currentTarget).get("code") ?? "",
+            ).trim();
+            setLocked(false);
+            reload();
+          }}
+        >
+          <input
+            name="code"
+            type="password"
+            required
+            aria-label="重新输入访问码"
+            placeholder="重新输入访问码"
+          />
+          <button>验证</button>
+        </form>
+      )}
+      {cards.map((tab) => (
+        <div key={tab} id={"tool-" + tab} className="agentPanel flowCard">
           {tab === "check" && (
             <>
               <div className="line">
@@ -326,6 +335,7 @@ export default function Agent({
                 onChange={(e) => {
                   setText(e.target.value);
                   setChecks([]);
+                  onRisk(null);
                 }}
                 placeholder="粘贴准备发给客户的微信或邮件…"
               />
@@ -552,7 +562,7 @@ export default function Agent({
             </p>
           )}
         </div>
-      )}
+      ))}
     </div>
   );
 }

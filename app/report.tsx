@@ -59,11 +59,14 @@ export default function ReportView({
         </div>
       </details>
       {(Object.keys(sections) as (keyof Report)[]).map((key, i) => (
-        <section key={key}>
-          <h3>
-            <span>0{i + 1}</span>
-            {sections[key]}
-          </h3>
+        <details className="chapter" id={key} key={key} open={i === 0}>
+          <summary>
+            <h3>
+              <span>0{i + 1}</span>
+              {sections[key]}
+            </h3>
+            <small>{result.report[key].length} 项</small>
+          </summary>
           {!result.report[key].length && (
             <p className="muted">暂无可引用的条目</p>
           )}
@@ -128,7 +131,7 @@ export default function ReportView({
               </article>
             );
           })}
-        </section>
+        </details>
       ))}
     </>
   );

@@ -1060,3 +1060,597 @@ nav .gapBadge {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Conversation workspace */
+body {
+  background: #fff;
+}
+.workspace {
+  --rail: 274px;
+  --accent: #2464bd;
+  --dim: #686d75;
+  --surface: #f5f6f8;
+  --line: #e6e7eb;
+}
+.workspace [hidden] {
+  display: none !important;
+}
+.rail {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--rail);
+  display: flex;
+  flex-direction: column;
+  background: #f7f8fa;
+  border-right: 1px solid var(--line);
+  z-index: 12;
+}
+.railHead,
+.overview,
+.rail h3,
+.projectRow,
+.sourceRow,
+.tools,
+.tools button,
+.chosen,
+.promptBox > div,
+.contextButton,
+.send,
+.chapter > summary {
+  display: flex;
+  align-items: center;
+}
+.railHead,
+.overview,
+.rail h3,
+.promptBox > div {
+  justify-content: space-between;
+}
+.railHead {
+  padding: 24px 23px 12px;
+}
+.rail .brand {
+  gap: 9px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.rail .brand svg {
+  color: var(--accent);
+  width: 30px;
+  height: 30px;
+}
+.rail .brand span {
+  font-size: 14px;
+  margin-left: 4px;
+}
+.rail .library {
+  padding: 0 14px 20px;
+  flex: 1;
+  overflow: auto;
+}
+.rail h3 {
+  font-size: 13px;
+  color: var(--dim);
+  padding: 0 12px;
+  margin: 30px 0 10px;
+}
+.rail h3 small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.mobileOnly,
+.veil {
+  display: none;
+}
+.projectRow,
+.sourceRow,
+.rail .fold,
+.chosen,
+.metrics button,
+.tools button,
+.contextButton,
+.railHead button {
+  background: transparent;
+  border: none;
+  padding: 0 12px;
+  gap: 11px;
+  border-radius: 9px;
+  color: #41444b;
+}
+.projectRow,
+.sourceRow {
+  width: 100%;
+  margin: 3px 0;
+  height: 44px;
+  text-align: left;
+  font-size: 15px;
+}
+.sourceRow {
+  font-size: 14px;
+  height: 38px;
+}
+.projectRow svg,
+.sourceRow svg {
+  color: #707781;
+  width: 18px;
+}
+.projectRow small,
+.sourceRow small {
+  margin-left: auto;
+  font-size: 12px;
+}
+.sourceRow small {
+  font-size: 18px;
+}
+.rail .library button:is(.sourceRow, .projectRow):hover {
+  background: #edeff2;
+}
+.projectRow[aria-pressed="true"] {
+  background: #e7ebf1;
+  font-weight: 600;
+  color: #1c283a;
+}
+.projectRow[aria-pressed="true"] svg {
+  color: var(--accent);
+}
+.rail .mode {
+  padding: 16px 19px 22px;
+  border-top: 1px solid var(--line);
+}
+.mode .status {
+  font-size: 12px;
+  margin: 0 0 10px 5px;
+}
+.mode .switch button {
+  flex: 1;
+  padding: 0 6px;
+  font-size: 12px;
+  height: 31px;
+}
+.editor {
+  padding: 0 5px;
+}
+.editor .materialBody {
+  display: block;
+  padding: 0;
+}
+.editor .materialBody > .line:first-child {
+  display: none;
+}
+.editor .tabs {
+  height: auto;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 3px 0 12px;
+  justify-content: start;
+  border: none;
+}
+.editor .tabs button {
+  font-size: 13px;
+  padding: 0 6px;
+  height: 31px;
+}
+.editor textarea {
+  height: 270px;
+  font-size: 14px;
+  padding: 10px;
+  background: white;
+  border: 1px solid var(--line);
+}
+.editor .fold {
+  font-size: 12px;
+  height: 26px;
+  color: var(--dim);
+  padding: 0;
+}
+.editor .foot small,
+.editor .hint {
+  font-size: 12px;
+}
+.editor .run {
+  width: 100%;
+}
+.stage {
+  margin-left: var(--rail);
+}
+.overview {
+  height: 68px;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  padding: 0 32px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  gap: 12px;
+}
+.chosen {
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 6px;
+  color: var(--ink);
+}
+.chosen svg {
+  color: var(--dim);
+  width: 18px;
+}
+.overview small {
+  font-size: 13px;
+}
+.metrics {
+  display: flex;
+  margin-left: auto;
+}
+.metrics button {
+  font-size: 13px;
+  color: var(--dim);
+}
+.stream {
+  width: min(780px, 100% - 68px);
+  margin: auto;
+  padding-top: 32px;
+  overflow-wrap: anywhere;
+}
+.stream.start {
+  min-height: calc(100dvh - 68px);
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+}
+.greeting {
+  margin: auto 0;
+  text-align: center;
+  padding: 46px 0 64px;
+}
+.wave {
+  width: 106px;
+  color: var(--accent);
+  margin-bottom: 16px;
+}
+.greeting h1 {
+  font-size: 34px;
+  letter-spacing: -0.04em;
+}
+.greeting > p {
+  color: var(--dim);
+  margin: 13px auto 38px;
+  font-size: 15px;
+}
+.taskGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.taskGrid button {
+  height: auto;
+  padding: 20px 16px;
+  text-align: left;
+  border: 1px solid #dfe2e7;
+  border-radius: 16px;
+  display: grid;
+  justify-items: start;
+}
+.taskGrid svg {
+  color: var(--accent);
+  width: 22px;
+  height: 22px;
+  margin-bottom: 20px;
+}
+.taskGrid strong {
+  font-size: 15px;
+}
+.taskGrid small {
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.taskGrid button:hover:not(:disabled) {
+  background: #f8f9fb;
+  border-color: #bbc4cf;
+}
+.introGuide {
+  margin-top: 22px;
+  font-size: 14px;
+  color: var(--dim);
+}
+.introGuide p {
+  margin: 0 0 12px;
+}
+.dock {
+  position: sticky;
+  z-index: 5;
+  bottom: 0;
+  padding: 10px 0 18px;
+  background: #fff;
+}
+.promptBox {
+  border: 1px solid #d2d6dd;
+  border-radius: 22px;
+  padding: 15px 16px 12px;
+}
+.promptBox:focus-within {
+  border-color: #939aa6;
+}
+.promptBox textarea {
+  height: 54px;
+  background: white;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  padding: 0 4px;
+  font-size: 16px;
+}
+.contextButton {
+  font-size: 13px;
+  height: 32px;
+  color: #565e69;
+  background: #f4f5f7;
+  padding: 0 10px;
+  gap: 7px;
+}
+.contextButton svg {
+  width: 16px;
+}
+.send {
+  height: 36px;
+  width: 36px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 100%;
+  background: var(--ink);
+  color: white;
+  border: 0;
+}
+.send:hover:not(:disabled) {
+  background: #383b41;
+}
+.dock > small {
+  text-align: center;
+  font-size: 12px;
+  margin-top: 10px;
+}
+.tools {
+  gap: 4px;
+  overflow: auto;
+  scrollbar-width: none;
+  padding-bottom: 9px;
+}
+.tools button {
+  height: 34px;
+  font-size: 13px;
+  gap: 6px;
+  padding: 0 10px;
+}
+.tools svg {
+  width: 16px;
+}
+.tools button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+}
+.flowCard {
+  padding: 26px 28px;
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  margin-bottom: 24px;
+  font-size: 15px;
+}
+.flowCard h2 {
+  font-size: 20px;
+}
+.chapter,
+#tool,
+#analysis {
+  scroll-margin-top: 86px;
+}
+.chapter {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+}
+.chapter[open] {
+  padding-bottom: 24px;
+}
+.chapter:last-child:not([open]) {
+  padding-bottom: 0;
+}
+.chapter > summary {
+  gap: 12px;
+}
+.chapter h3 {
+  font-size: 16px;
+}
+.chapter h3 span {
+  font: 13px var(--mono);
+  color: var(--dim);
+}
+.chapter small {
+  margin-left: auto;
+}
+.chapter > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid var(--dim);
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.chapter[open] > summary::after {
+  transform: rotate(225deg);
+}
+.flowCard .reportNotes {
+  margin-bottom: 18px;
+}
+#assistant {
+  display: contents;
+}
+.turn {
+  margin: 24px 0;
+}
+.turn .ask {
+  margin-left: auto;
+}
+.stream:not(.start) {
+  min-height: calc(100dvh - 68px);
+  display: flex;
+  flex-direction: column;
+}
+.stream:not(.start) .dock {
+  margin-top: auto;
+}
+.suggestions button {
+  font-size: 13px;
+  height: 36px;
+}
+@media (max-width: 1050px) {
+  .workspace {
+    --rail: 246px;
+  }
+  .stream {
+    width: calc(100% - 40px);
+    max-width: 780px;
+  }
+  .taskGrid button {
+    padding: 16px 10px;
+  }
+  .taskGrid small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 900px) {
+  .workspace {
+    --rail: min(330px, 90vw);
+  }
+  .rail:not([data-open="true"]) {
+    display: none;
+  }
+  .stage {
+    margin-left: 0;
+  }
+  .mobileOnly {
+    display: inline-flex;
+    align-items: center;
+  }
+  .veil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    z-index: 11;
+    background: #0003;
+    border: 0;
+    border-radius: 0;
+  }
+  .overview {
+    height: auto;
+    min-height: 58px;
+    padding: 8px 16px;
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+  .overview small {
+    font-size: 11px;
+  }
+  .metrics {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .metrics button {
+    font-size: 12px;
+    height: 28px;
+    padding: 0 4px;
+  }
+  .chosen {
+    font-size: 14px;
+    gap: 7px;
+    padding: 0;
+  }
+  .stream.start,
+  .stream:not(.start) {
+    min-height: calc(100dvh - 59px);
+  }
+}
+@media (max-width: 700px) {
+  .stream {
+    width: calc(100% - 32px);
+    padding-top: 16px;
+  }
+  .greeting {
+    padding: 28px 0;
+  }
+  .greeting h1 {
+    font-size: 25px;
+  }
+  .wave {
+    width: 84px;
+    margin-bottom: 12px;
+  }
+  .greeting > p {
+    font-size: 14px;
+    max-width: 300px;
+    margin: 10px auto 26px;
+  }
+  .taskGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .taskGrid button {
+    padding: 14px 15px;
+    border-radius: 14px;
+  }
+  .taskGrid svg {
+    margin-bottom: 10px;
+    width: 19px;
+    height: 19px;
+  }
+  .taskGrid strong {
+    font-size: 14px;
+  }
+  .dock {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .dock > small {
+    font-size: 11px;
+  }
+  .promptBox {
+    padding: 12px;
+  }
+  .promptBox textarea {
+    height: 48px;
+  }
+  .flowCard {
+    padding: 18px 15px;
+  }
+  .tools button {
+    padding: 0 8px;
+  }
+  .suggestions {
+    flex-wrap: nowrap;
+    overflow: auto;
+    scrollbar-width: none;
+  }
+  .chapter,
+  #tool,
+  #analysis {
+    scroll-margin-top: 108px;
+  }
+}
+.agentPanel {
+  scroll-margin-top: 100px;
+}
+[id^="draft-"] {
+  scroll-margin-bottom: 224px;
+}
+.rail .projectRow:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 700px) {
+  .introGuide {
+    padding-bottom: 16px;
+  }
+  .progress {
+    font-size: 12px;
+    gap: 4px;
+  }
+}

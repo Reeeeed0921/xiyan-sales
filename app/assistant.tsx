@@ -1,3 +1,4 @@
+import { Composer } from "./workspace";
 import { useRef, useState, type RefObject } from "react";
 import type { Evidence, Materials, Scene } from "../lib/evidence";
 import type { Result } from "../lib/validator";
@@ -14,7 +15,13 @@ type Task = { action: number } | { question: string };
 import { questions, internalAction } from "../lib/followup";
 
 export default function Assistant({
-  view,
+  input,
+  setInput,
+  project,
+  open,
+  controls,
+  heading,
+  children,
   context,
   evidence,
   result,
@@ -22,7 +29,13 @@ export default function Assistant({
   requiresCode,
   codeRef,
 }: {
-  view: string;
+  input: string;
+  setInput: (s: string) => void;
+  project: string;
+  open: () => void;
+  controls: React.ReactNode;
+  heading: React.ReactNode;
+  children: React.ReactNode;
   context: { scene: Scene; materials: Materials };
   evidence: Evidence[];
   result: Result;
@@ -34,7 +47,7 @@ export default function Assistant({
   const [drafts, setDrafts] = useState<Record<number, Reply>>({});
   const copiedText = useRef("");
   const [copy, setCopy] = useState("");
-  const [input, setInput] = useState("");
+
   const [pending, setPending] = useState<Task | null>(null);
   const [error, setError] = useState<{ action?: number; message: string }>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -51,6 +64,10 @@ export default function Assistant({
     if (pending) return;
     if (requiresCode && !token) return unlock(task);
     setPending(task);
+    if ("question" in task)
+      requestAnimationFrame(() =>
+        window.scrollTo(0, document.body.scrollHeight),
+      );
     setError(undefined);
     setCopy("");
     try {
@@ -119,6 +136,10 @@ export default function Assistant({
       });
     } finally {
       setPending(null);
+      if ("question" in task)
+        requestAnimationFrame(() =>
+          window.scrollTo(0, document.body.scrollHeight),
+        );
       if ("action" in task)
         requestAnimationFrame(() => {
           document
@@ -138,7 +159,8 @@ export default function Assistant({
   }
   return (
     <>
-      <div hidden={view !== "report"}>
+      <div className="flowCard" id="analysis">
+        {heading}
         <ReportView
           result={result}
           evidence={evidence}
@@ -190,7 +212,8 @@ export default function Assistant({
           }}
         />
       </div>
-      <div id="assistant" hidden={view !== "chat"}>
+      {children}
+      <div id="assistant">
         {mock && <small>Mock 演示</small>}
         <div aria-live="polite">
           {turns.map((turn, i) => (
@@ -233,23 +256,15 @@ export default function Assistant({
             </button>
           ))}
         </div>
-        <form
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (input.trim()) run({ question: input.trim() });
-          }}
-        >
-          <input
-            aria-label="追问"
-            placeholder="输入关于本次拜访的问题"
-            maxLength={1000}
-            disabled={!!asking}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-          />
-          <button disabled={!input.trim() || !!pending}>发送</button>
-        </form>
+        <Composer
+          controls={controls}
+          project={project}
+          open={open}
+          disabled={!!pending}
+          value={input}
+          change={setInput}
+          send={() => run({ question: input.trim() })}
+        />
       </div>
       <dialog
         ref={dialog}
