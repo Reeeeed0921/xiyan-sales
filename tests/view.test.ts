@@ -10,7 +10,7 @@ import { scenes } from "../data/scenes";
 
 const evidence = splitEvidence("X", {
   ...scenes.X,
-  随记: "收件人是吴工。\n另一家客户问样品。\n王经理在其他项目。",
+  随记: "收件人是吴工。请发个人微信。\n另一家客户问样品。\n王经理在其他项目。",
 });
 test("固定五节展示，串扰理由和存疑数量就地显示", () => {
   const result = validateReport(
@@ -80,6 +80,9 @@ test("工作台初始状态保留四个引导入口，提供生成跳转且不�
   const nav = html.match(/<nav[^>]*>(.*?)<\/nav>/s)?.[1] ?? "";
   assert.equal(nav.match(/data-locked="true"/g)?.length, 4);
   assert.match(nav, /报告.*追问助手.*承诺体检.*信息缺口.*增量更新/s);
-  assert.match(html, /请先生成分析报告，再使用助手功能<\/p>.*前往生成报告/s);
+  assert.match(
+    html,
+    /材料已就绪，生成报告后可查看分析结论和证据。<\/p>.*前往生成报告/s,
+  );
   assert.doesNotMatch(html, /class="gapBadge"/);
 });

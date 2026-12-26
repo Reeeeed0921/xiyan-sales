@@ -49,7 +49,7 @@ export function bareValues(e: Evidence) {
 }
 
 // A final pass after optional model review. Keep independently supported quantities
-// and route unidentified values to a neutral question, never a candidate meaning.
+// and leave unidentified values in the source only.
 export function isolateNumbers(report: Report, rows: Evidence[]) {
   const flagged = rows.flatMap((row) =>
     bareValues(row).map((value) => ({ value, id: row.id })),
@@ -57,7 +57,7 @@ export function isolateNumbers(report: Report, rows: Evidence[]) {
   if (!flagged.length) return report;
   const result = structuredClone(report);
   const source = new Map(rows.map((row) => [row.id, numericTokens(row.clean)]));
-  const questions = new Map<string, Set<string>>();
+
   for (const section of Object.keys(result) as (keyof Report)[]) {
     const entries = result[section];
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -83,11 +83,6 @@ export function isolateNumbers(report: Report, rows: Evidence[]) {
         typeof v === "string" ? suspect(v).map((hit) => ({ ...hit, key })) : [],
       );
       if (!bad.length) continue;
-      for (const { value, id } of bad) {
-        const refs = questions.get(value) ?? new Set<string>();
-        refs.add(id);
-        questions.set(value, refs);
-      }
       const rest = entry.text
         .split(/(?<=[。；！？])/u)
         .filter((part) => !suspect(part).length)
@@ -97,11 +92,6 @@ export function isolateNumbers(report: Report, rows: Evidence[]) {
       else entry.text = rest;
     }
   }
-  for (const [value, refs] of questions)
-    result.questions.unshift({
-      text: "原文“" + value + "”指代未确认，需先向提出者核实。",
-      refs: [...refs],
-    });
   return result;
 }
 

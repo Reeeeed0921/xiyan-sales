@@ -76,7 +76,7 @@ test("混合引用保留，复核不能移除最后一条本项目证据", () =>
   });
   assert.deepEqual(after, draft);
 });
-test("五节及动作限制中的裸数猜测只保留中性核实问题", async () => {
+test("五节及动作限制中的裸数猜测不进入报告和未确认清单", async () => {
   const refs = [unknown];
   const raw = {
     needs: [{ text: "看67号", refs }],
@@ -91,7 +91,7 @@ test("五节及动作限制中的裸数猜测只保留中性核实问题", async
   );
   assert.deepEqual(result.report, {
     ...empty,
-    questions: [{ text: "原文“67”指代未确认，需先向提出者核实。", refs }],
+    questions: [],
   });
 });
 test("有单位的独立引文保留，未解释的数字不污染同条其他句子", () => {

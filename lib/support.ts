@@ -23,11 +23,20 @@ function normalize(input: string) {
   return input
     .replace(/[①-⑳]/g, " ")
     .normalize("NFKC")
+    .replace(/\b[\w.-]+\.(?:m4a|mp3|wav|aac|mp4|mov|flac)\b/gi, " ")
+    .replace(
+      /\b[A-Z]{2,}\s+\d+(?:\.\d+)*(?![\d.]|\s*(?:台|套|万|元|米|个|份|月|号|日|年|%|秒|小时))/g,
+      " ",
+    )
     .replace(/[A-Za-z0-9]+-(?:录音|微信|随记|项目卡)-\d+/g, " ")
     .replace(/\b[A-Za-z]+[-_]?\d+(?:[.-]\d+)*(?:[a-z]+)?\b/gi, (code) =>
       /^[A-Z]0\d+$/.test(code) ? code : " ",
     )
     .replace(/(?:说话人|发言人)\s*\d+/g, " ")
+    .replace(
+      /([零〇一二两三四五六七八九十百千]+)\s*(?:部|架)(?=设备|机器|主机|相机|手机)/g,
+      "$1台",
+    )
     .replace(/单(?=台|套|机(?!器))/g, "1")
     .replace(/双(?=台|套|机(?!器))/g, "2")
     .replace(/(\d)机(?!器)/g, "$1台")
@@ -66,6 +75,8 @@ function normalize(input: string) {
       "$1月$2日",
     )
     .replace(/(\d+)月(\d+)号/g, "$1月$2日")
+    .replace(/(\d+月\d+日)\s*[／/]\s*(?=周)/g, "$1")
+    .replace(/(\d+月\d+日)\s*[(]周([一二三四五六日])[)]/g, "$1周$2")
     .replace(/(?<!\d)0(\d)(?=[月日])/g, "$1")
     .replace(
       /(下午|晚上)\s*(\d{1,2})点/g,
@@ -139,6 +150,45 @@ export function unsupported(
   // Only infer totals for explicitly added quantities of the same kind in one citation.
   for (const e of refs) {
     const source = normalize(e.clean);
+    // Anchor a weekday to the cited recording, never to today or an unrelated card.
+    const header = normalize(e.recordingHeader ?? "");
+    const origin = header.match(/(\d{4})年(\d+)月(\d+)日/);
+    if (origin && !calendar(header).length) {
+      for (const [, week, day] of source.matchAll(
+        /(?<![上下本这周])([本这下]?)周([一二三四五六日])/g,
+      )) {
+        const d = new Date(Date.UTC(+origin[1], +origin[2] - 1, +origin[3]));
+        const offset =
+          "一二三四五六日".indexOf(day) -
+          ((d.getUTCDay() + 6) % 7) +
+          (week === "下" ? 7 : 0);
+        if (!week && offset < 0) continue;
+        d.setUTCDate(d.getUTCDate() + offset);
+        present.add(
+          d.getUTCFullYear() +
+            "年" +
+            (d.getUTCMonth() + 1) +
+            "月" +
+            d.getUTCDate() +
+            "日",
+        );
+      }
+    }
+    for (const s of [source, normalize(e.context), header]) {
+      for (const [, y, md] of s.matchAll(
+        /(?:(\d{4})年)?(\d{1,2}月\d{1,2}日)/g,
+      )) {
+        const actual = y ? +y : year;
+        if (!actual) continue;
+        const [month, day] = md.match(/\d+/g)!.map(Number);
+        const date = new Date(Date.UTC(actual, month - 1, day));
+        if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day)
+          continue;
+        const weekday = "周" + "日一二三四五六"[date.getUTCDay()];
+        if (y || s.includes(md + weekday)) present.add(actual + "年" + md);
+        if (y) present.add(weekday);
+      }
+    }
     for (const [, a, unit, b] of source.matchAll(
       /(?<![\d.])(\d+)(台|套)(?:加上?|和|与|另加|再加|另配|外加|\+)(\d+)\2/g,
     )) {
@@ -177,8 +227,15 @@ export function unsupported(
     if (
       count &&
       (count[2] !== "个" ||
-        refs.some((row) =>
-          /设备|机器人|机器|主机|相机|系统|套装/.test(row.clean),
+        refs.some(
+          (row) =>
+            /设备|机器人|机器|主机|相机|系统|套装/.test(row.clean) ||
+            (/借|试用/.test(row.clean) &&
+              refs.some((r) =>
+                /(?:来|带|借|送|试用)\d+个(?:[，。？！?]|$)/.test(
+                  normalize(r.clean),
+                ),
+              )),
         ))
     ) {
       for (const unit of ["台", "套", "个"]) present.add(count[1] + unit);
@@ -198,6 +255,23 @@ export function unsupported(
     if (/^\d+(?:号|个)$/.test(t)) present.add(t.slice(0, -1));
   }
   const normalized = fields.map(normalize);
+  // No year in the material: compare the quoted month/day and weekday as a pair.
+  if (!year)
+    for (const text of normalized) {
+      for (const [pair, full, md, weekday] of text.matchAll(
+        /((?:\d{4})年(\d+月\d+日))(周[一二三四五六日])/g,
+      )) {
+        if (
+          !calendar(pair).length &&
+          refs.some(
+            (e) =>
+              normalize(e.clean).includes(md + weekday) &&
+              !/\d{4}年/.test(normalize(e.clean)),
+          )
+        )
+          present.add(full);
+      }
+    }
   const missing = normalized
     .flatMap(numbers)
     .filter((t) => !present.has(t) && !present.has(baseUnit(t)));

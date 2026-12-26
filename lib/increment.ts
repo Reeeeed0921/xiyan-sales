@@ -2,6 +2,7 @@ import { z } from "zod";
 import { structured, requireValid } from "./agent";
 import type { Evidence } from "./evidence";
 import { reportSchema, type Report, type Claim } from "./schema";
+import { verifiedChannel } from "./channel";
 import { validateReport } from "./validator";
 export { appendMaterial } from "./append";
 const section = z.enum(["needs", "facts", "audit", "questions", "actions"]);
@@ -64,6 +65,10 @@ export function applyIncrement(
     if (item) {
       const next = { ...before, ...item, refs: merged };
       after = reportSchema.shape[key].element.parse(next);
+      if (key === "actions") {
+        const action = reportSchema.shape.actions.element.parse(after);
+        after = { ...action, channel: verifiedChannel(action, evidence) };
+      }
       if (key === "audit" && before)
         requireValid(
           "field" in after && "field" in before && after.field === before.field,
@@ -248,7 +253,7 @@ export function updateReport(
     report[key].map((item, i) => ({ id: key + ":" + i, ...item })),
   );
   return structured(
-    `对本次新增证据 added 做增量分析。只返回直接受影响的条目，禁止重写整份报告、润色、改变无关内容。逐项对照旧项目卡 audit；范围、日期等被推翻时必须同步修改对应 audit（保留 field，status 需更新，text 明写原值、当前范围和排除项）。没有变化的原 audit 的 id 全放 unchangedAudit。核对 needs、facts、questions、actions，新事实新增到 facts，旧原话作为历史保留，已解决问题和失效动作推翻删除。销售推测不得改写为客户事实，不用作对账依据，串扰只进入 questions。客户明确取消、撤回、否定原范围或旧值失效时，旧结论（包括 audit）标推翻，item 写替代条目。只补充细节且不否定原意时才标修改。不要因新材料无关地追加动作或重新追问已确认事项。正文不写证据编号。无关或重复可返回空 changes。
+    `对本次新增证据 added 做增量分析。只返回直接受影响的条目，禁止重写整份报告、润色、改变无关内容。逐项对照旧项目卡 audit；范围、日期等被推翻时必须同步修改对应 audit（保留 field，status 需更新，text 明写原值、当前范围和排除项）。没有变化的原 audit 的 id 全放 unchangedAudit。核对 needs、facts、questions、actions，新事实新增到 facts，旧原话作为历史保留，逐条核对原 questions，已解决或取消的问题必须用 op 推翻加原 id、item:null 删除，部分解决则修改为仍未确认的部分。新增未决事项用新增，不能只写在 facts 中。失效动作推翻删除。不得依据消息来源推测发送渠道，原文未指定写需先确认。销售推测不得改写为客户事实，不用作对账依据，串扰只进入 questions。客户明确取消、撤回、否定原范围或旧值失效时，旧结论（包括 audit）标推翻，item 写替代条目。只补充细节且不否定原意时才标修改。不要因新材料无关地追加动作或重新追问已确认事项。正文不写证据编号。无关或重复可返回空 changes。
 严格格式 {"unchangedAudit":["audit:0"],"changes":[{"section":"needs","op":"修改","id":"needs:0","refs":["新增证据编号"],"item":{"text":"更新后的整条结论"}}]}。section 取 needs/facts/audit/questions/actions。op 为 新增/修改/推翻。id 精确复制 entries 的原 id，每个只能改一次；新增填 null。refs 放在 item 外，必须至少引用一个 added 中的编号，需要时补引其他原文，系统自动保留被修改条目的旧引用。item 仅放更新字段，推翻可放替代条目或 null 表示删除；audit 不可删除。新增时 item 必填 text；facts 另填 type（客户原话/销售推测/未确认/互相冲突/沟通记录）及 role（客户/销售/内部同事/第三方/未确认），audit 另填 field、status（保留/需更新/存疑），actions 另填 target、time、channel、constraints；questions 除疑似串扰需 type 和 reason 外只填 text。不得使用其他字段。`,
     { evidence, added, entries },
     (raw) => applyIncrement(readPatch(raw, report), report, evidence, added),

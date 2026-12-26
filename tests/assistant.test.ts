@@ -18,7 +18,7 @@ const report = {
     {
       ...claim,
       target: "客户",
-      channel: "微信",
+      channel: "需先确认",
       time: "需先确认",
       constraints: "先核实",
     },
@@ -160,4 +160,36 @@ test("草稿补齐问候、核实问题和收到回复后的安排，区分内�
   assert.ok(internalAction({ ...report.actions[0], target: "研发同事" }));
   assert.ok(!internalAction(report.actions[0]));
   assert.doesNotMatch(draft, /明天|周五|保证/);
+});
+test("第三问逐项输出技术、排期、报价限制及各自引用", async () => {
+  const { recommendedAnswer } = await import("../lib/followup");
+  const questions = ["接口能力待核实", "借测排期未定", "报价是否含税"].map(
+    (text, i) => ({ text, refs: ["X-录音-" + i] }),
+  );
+  const result = recommendedAnswer(
+    "哪些话不能跟客户说？",
+    { ...report, questions },
+    new Set(questions.flatMap((q) => q.refs)),
+  );
+  assert.deepEqual(
+    result?.points?.map((p) => p.refs),
+    questions.map((q) => q.refs),
+  );
+  for (const q of questions) assert.ok(result?.text.includes(q.text));
+});
+test("空草稿自动重试，连续无正文返回明确错误", async (t) => {
+  const prev = process.env;
+  process.env = { ...prev, REPORT_ACCESS_CODE: "demo", LLM_API_KEY: "test" };
+  t.after(() => {
+    process.env = prev;
+  });
+  const model = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      choices: [{ message: { content: '{"text":"","citations":[]}' } }],
+    }),
+  );
+  const r = await send({ action: 0 });
+  assert.equal(model.mock.callCount(), 2);
+  assert.equal(r.status, 502);
+  assert.match((await r.json()).error, /正文.*重试/);
 });

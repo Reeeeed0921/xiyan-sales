@@ -362,3 +362,57 @@ test("围栏 JSON 正常解析，不需要再次重试", async (t) => {
   assert.equal(data.changes.length, 3);
   assert.equal(call.mock.callCount(), 1);
 });
+test("逗号连接的三项承诺逐项检查，每项风险改法均进入复制正文", async () => {
+  const { splitSentences } = await import("../lib/agent");
+  const { combineRevisions } = await import("../lib/revisions");
+  const sentences = splitSentences(
+    "时间戳肯定没问题，借机下周二一定安排，价格就按48万全包",
+  );
+  assert.equal(sentences.length, 3);
+  const revisions = [
+    ["时间戳需核实。", "还需核实导出。"],
+    ["借机排期待确认"],
+    ["价格需核实。"],
+  ];
+  const combined = combineRevisions(
+    sentences.map((original, i) => ({
+      original,
+      risks: revisions[i].map((revision) => ({
+        type: "承诺未确认事项" as const,
+        reason: "待确认",
+        revision,
+        refs,
+      })),
+    })),
+  );
+  assert.equal(
+    combined,
+    "时间戳需核实。还需核实导出。借机排期待确认。价格需核实。",
+  );
+});
+test("增量新增与解决问题按合并后清单计数", () => {
+  const next = applyIncrement(
+    {
+      changes: [
+        {
+          section: "questions",
+          op: "新增",
+          refs,
+          item: { text: "排期需确认" },
+        },
+      ],
+      unchangedAudit: ["audit:0"],
+    },
+    report,
+    delta.evidence,
+    refs,
+  );
+  assert.equal(next.result.report.questions.length, 2);
+  const latest = applyIncrement(
+    { changes: [patch.changes[2]], unchangedAudit: ["audit:0"] },
+    next.result.report,
+    delta.evidence,
+    refs,
+  );
+  assert.equal(latest.result.report.questions.length, 1);
+});

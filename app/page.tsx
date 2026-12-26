@@ -47,7 +47,7 @@ function WaitTime({ mock }: { mock: boolean }) {
   }, []);
   return (
     <small>
-      {mock ? "Mock 占位演示" : "预计 1–3 分钟"} · 已等待 {seconds} 秒
+      {mock ? "Mock 占位演示" : "预计 60–120 秒"} · 已等待 {seconds} 秒
     </small>
   );
 }
@@ -715,8 +715,10 @@ export default function Home() {
                     </small>
                   )}
                   <p role="status">
-                    {view === "report" && !evidence.length
-                      ? "请在拜访材料区分栏粘贴内容。"
+                    {view === "report"
+                      ? !evidence.length
+                        ? "请在拜访材料区分栏粘贴内容。"
+                        : "材料已就绪，生成报告后可查看分析结论和证据。"
                       : guidance}
                   </p>
                   <button className="primary" onClick={goToGenerate}>

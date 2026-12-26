@@ -3,7 +3,12 @@ import type { Evidence, Materials, Scene } from "../lib/evidence";
 import type { Result } from "../lib/validator";
 import ReportView, { References } from "./report";
 
-type Reply = { text: string; refs: string[]; unconfirmed?: boolean };
+type Reply = {
+  points?: { text: string; refs: string[] }[];
+  text: string;
+  refs: string[];
+  unconfirmed?: boolean;
+};
 type Turn = Reply & { question: string };
 type Task = { action: number } | { question: string };
 import { questions, internalAction } from "../lib/followup";
@@ -51,6 +56,7 @@ export default function Assistant({
     try {
       const response = await fetch("/api/assistant", {
         method: "POST",
+        signal: AbortSignal.timeout("action" in task ? 125000 : 270000),
         headers: {
           "Content-Type": "application/json",
           ...(token
@@ -74,12 +80,27 @@ export default function Assistant({
               : task,
         }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
       if (response.status === 403) {
         codeRef.current = "";
-        return unlock(task, data.error);
+        return unlock(task, data?.error || "请重新输入访问码");
       }
-      if (!response.ok) throw Error(data.error);
+      if (
+        !response.ok ||
+        typeof data?.text !== "string" ||
+        !data.text.trim() ||
+        !Array.isArray(data.refs) ||
+        !data.refs.length ||
+        ("action" in task &&
+          (data.unconfirmed || !data.refs.every((id: string) => index.has(id))))
+      ) {
+        throw Error(
+          data?.error ||
+            ("action" in task
+              ? "草稿生成失败，未收到可核验的正文。"
+              : "未收到有效回复，请重试。"),
+        );
+      }
       codeRef.current = token;
       if ("action" in task) setDrafts({ ...drafts, [task.action]: data });
       else {
@@ -89,10 +110,21 @@ export default function Assistant({
     } catch (err) {
       setError({
         action: "action" in task ? task.action : undefined,
-        message: err instanceof Error ? err.message : "请求失败，请重试。",
+        message:
+          err instanceof Error && err.name === "TimeoutError"
+            ? "等待响应超时，请重试。"
+            : err instanceof Error && err.message
+              ? err.message
+              : "请求失败，请重试。",
       });
     } finally {
       setPending(null);
+      if ("action" in task)
+        requestAnimationFrame(() => {
+          document
+            .getElementById("draft-" + task.action)
+            ?.scrollIntoView({ block: "nearest" });
+        });
     }
   }
   async function copyDraft(text: string) {
@@ -118,34 +150,41 @@ export default function Assistant({
               : "微信跟进草稿";
             return (
               <>
-                <button
-                  className="draftButton"
-                  disabled={!!pending}
-                  onClick={() => run({ action })}
-                >
-                  {pending && "action" in pending && pending.action === action
-                    ? "正在生成…"
-                    : draft
-                      ? "重新生成草稿"
-                      : "生成" + label}
-                </button>
-                {error?.action === action && (
-                  <p role="alert">{error.message}</p>
-                )}
-                {draft && (
-                  <div className="draft">
-                    <div className="line">
-                      <strong>{label}</strong>
-                      <button onClick={() => copyDraft(draft.text)}>
-                        {copy && draft.text === copiedText.current
-                          ? copy
-                          : "复制"}
-                      </button>
+                <div id={"draft-" + action} aria-live="polite">
+                  <button
+                    type="button"
+                    className="draftButton"
+                    disabled={!!pending}
+                    onClick={() => run({ action })}
+                  >
+                    {pending && "action" in pending && pending.action === action
+                      ? "正在生成…"
+                      : error?.action === action
+                        ? "重试生成草稿"
+                        : draft
+                          ? "重新生成草稿"
+                          : "生成" + label}
+                  </button>
+                  {error?.action === action && (
+                    <p role="alert">{error.message}</p>
+                  )}
+                  {draft && (
+                    <div className="draft">
+                      <div className="line">
+                        <strong>
+                          {error?.action === action ? "上次草稿" : label}
+                        </strong>
+                        <button onClick={() => copyDraft(draft.text)}>
+                          {copy && draft.text === copiedText.current
+                            ? copy
+                            : "复制"}
+                        </button>
+                      </div>
+                      <p>{draft.text}</p>
+                      <References refs={draft.refs} index={index} />
                     </div>
-                    <p>{draft.text}</p>
-                    <References refs={draft.refs} index={index} />
-                  </div>
-                )}
+                  )}
+                </div>
               </>
             );
           }}
@@ -157,9 +196,20 @@ export default function Assistant({
           {turns.map((turn, i) => (
             <div key={i} className="turn">
               <p className="ask">{turn.question}</p>
-              <p>{turn.text}</p>
+              {turn.points?.length ? (
+                turn.points.map((point, k) => (
+                  <div key={k}>
+                    <p>{point.text}</p>
+                    <References refs={point.refs} index={index} />
+                  </div>
+                ))
+              ) : (
+                <p>{turn.text}</p>
+              )}
               {turn.unconfirmed && <small>已核查片段，仅供对照</small>}
-              <References refs={turn.refs} index={index} />
+              {!turn.points?.length && (
+                <References refs={turn.refs} index={index} />
+              )}
             </div>
           ))}
           {asking && (

@@ -1,5 +1,6 @@
 import type { Evidence } from "./evidence";
 import { reportSchema, type Claim, type Report } from "./schema";
+import { verifiedChannel } from "./channel";
 import { organizeQuestions } from "./questions";
 import { nameChecker } from "./people";
 import { calendarYear, unsupported } from "./support";
@@ -42,7 +43,10 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
     facts: clean(data.facts),
     audit: clean(data.audit),
     questions: organizeQuestions(clean(data.questions)),
-    actions: clean(data.actions),
+    actions: clean(data.actions).map((a) => ({
+      ...a,
+      channel: verifiedChannel(a, evidence),
+    })),
   };
   const excluded = new Set(
     report.questions.flatMap((q) => ("reason" in q ? q.refs : [])),

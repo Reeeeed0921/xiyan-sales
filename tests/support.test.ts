@@ -224,3 +224,52 @@ test("报告请求取消后不再触发下一次模型调用", async () => {
   );
   assert.equal(calls, 0);
 });
+test("中文数量、设备型号、录音文件名和星期不产生孤立数字", async () => {
+  const { numericTokens } = await import("../lib/support");
+  assert.deepEqual(
+    numericTokens("一台，两台，四十八万，ROS2，ROS 2，WX161407_2.m4a"),
+    ["1台", "2台", "48万"],
+  );
+  assert.deepEqual(numericTokens("ROS2另购3台，ABC 4台"), ["3台", "4台"]);
+});
+test("中文日期与引用中的星期、录音日期对应，错星期和错年保留存疑", () => {
+  const rows = splitEvidence("X", {
+    ...scenes.X,
+    录音: "2026/12/16 周三 开始录音\n客户说周五答复。\n客户说12月18号周五答复。",
+  });
+  const warnings = (text: string, i: number) =>
+    validateReport({ ...empty, needs: [{ text, refs: [rows[i].id] }] }, rows)
+      .warnings;
+  for (const i of [1, 2]) {
+    assert.deepEqual(warnings("2026年12月18日/周五答复", i), []);
+    assert.equal(warnings("2026年12月18日/周六答复", i).length, 1);
+    assert.equal(warnings("2027年12月18日/周五答复", i).length, 1);
+  }
+});
+test("不从微信来源和禁止渠道推定发送方式", () => {
+  for (const [source, channel, expected] of [
+    ["发给我", "微信", "需先确认"],
+    ["别发群", "微信群", "需先确认"],
+    ["走个人微信发给我", "个人微信", "个人微信"],
+  ]) {
+    const rows = splitEvidence("X", { ...scenes.X, 微信: source });
+    const result = validateReport(
+      { ...empty, actions: [{ ...action, channel, refs: [rows[0].id] }] },
+      rows,
+    );
+    assert.equal(result.report.actions[0].channel, expected);
+  }
+});
+test("纯数字指代不列入待确认，业务问题保留", () => {
+  const questions = [
+    "161407",
+    "28",
+    "原文“48”指代未确认，需先向提出者核实。",
+    "2",
+    "2台的费用是否含税？",
+  ].map((text) => ({ text, refs: [ev[0].id] }));
+  assert.deepEqual(
+    validateReport({ ...empty, questions }, ev).report.questions,
+    [questions[4]],
+  );
+});

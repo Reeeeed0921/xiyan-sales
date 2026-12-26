@@ -113,7 +113,7 @@ export async function POST(request: Request) {
         content:
           prompt +
           (action
-            ? "根据指定 action 写一条可直接发送的消息，含问候、具体确认问句、我方下一步和时间。没有明确时间写收到回复后先核实再确认时间，不能借用其他任务的期限。简短专业克制。不要主动提及预算或审批进度。以询问或核对需求为主，遵守渠道和对象限制，不暴露内部信息，不作任何承诺。引用须包含所选动作依据。" +
+            ? "根据指定 action 写一条可直接发送的消息，含问候、具体确认问句、我方下一步和时间。没有明确时间写收到回复后先核实再确认时间，不能借用其他任务的期限。正文控制在120字内，只写直接发给收件人的内容。不要推测进度、已在办理或拟用渠道。确认问题用问号结尾，最后一句以收到回复后为时间条件，说明我方接下来要做的事。简短专业克制。不要主动提及预算或审批进度。以询问或核对需求为主，遵守渠道和对象限制，不暴露内部信息，不作任何承诺。引用须包含所选动作依据。" +
               (internal
                 ? "发给内部同事，询问所需技术或排期信息，不要写成给客户的消息。"
                 : "收件人为客户，若不宜对外发送返回未确认。")
@@ -131,8 +131,33 @@ export async function POST(request: Request) {
     const canonical = (value: string) =>
       value.normalize("NFKC").replace(/[\s，,。“”"‘’]/g, "");
     for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await requestCompletion(messages);
-      const data = reply.parse(JSON.parse(raw));
+      const raw = await requestCompletion(
+        messages,
+        action ? AbortSignal.timeout(58000) : request.signal,
+      );
+      let data;
+      try {
+        data = reply.parse(
+          JSON.parse(
+            raw
+              .trim()
+              .replace(/^```(?:json)?\s*/i, "")
+              .replace(/\s*```$/, ""),
+          ),
+        );
+      } catch {
+        if (attempt)
+          return Response.json(
+            { error: "模型未返回有效正文和引用，请重试。" },
+            { status: 502 },
+          );
+        messages.push({
+          role: "user",
+          content:
+            "请重写，严格返回含非空 text 和 citations 的 JSON，不要代码块。",
+        });
+        continue;
+      }
       const refs = [...new Set(data.citations.map((c) => c.id))];
       const rows = usable.filter((e) => refs.includes(e.id));
       const entry = { text: data.text, refs };
@@ -172,20 +197,20 @@ export async function POST(request: Request) {
           );
           continue;
         }
-        if (action && attempt === 0 && data.text !== "未确认") {
+        if (action && attempt === 0) {
           messages.push(
             { role: "assistant", content: raw },
             {
               role: "user",
               content:
-                "草稿校验失败。请保留问候、核实问题、下一步及相对时间，遵守指定收件人身份。不要提及数字、时间、承诺、保证或内部限制。citations 必须包含 action.refs 中的编号及该条 evidence.text 中连续、逐字相同的短句，不可改标点。若不宜联系客户仍返回未确认。",
+                "草稿校验失败。请保留问候、核实问题、下一步及相对时间，遵守指定收件人身份。时间写收到回复后，不要提及具体日期、数字、承诺、保证或内部限制。citations 必须包含 action.refs 中的编号及该条 evidence.text 中连续、逐字相同的短句，不可改标点。若不宜联系客户仍返回未确认。",
             },
           );
           continue;
         }
         if (action)
           return Response.json(
-            { error: "未确认可对外发送的内容，请先核实该动作。" },
+            { error: "草稿未通过引用或承诺校验，请核实动作后重试。" },
             { status: 422 },
           );
         return unknown(rows.length ? rows : usable);
@@ -195,7 +220,9 @@ export async function POST(request: Request) {
       );
     }
     return invalid();
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError")
+      return Response.json({ error: "生成超时，请重试。" }, { status: 504 });
     return Response.json(
       { error: "暂时无法生成，请稍后重试。" },
       { status: 502 },

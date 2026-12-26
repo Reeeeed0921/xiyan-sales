@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { combineRevisions } from "../lib/revisions";
 import type { Check, Gaps } from "../lib/agent";
 import type { Change } from "../lib/increment";
 import {
@@ -153,9 +154,7 @@ export default function Agent({
     }),
   );
   const count = gaps ? gaps.customer.length + gaps.internal.length : undefined;
-  const revised = checks
-    .map((row) => row.risks[0]?.revision ?? row.original)
-    .join("\n");
+  const revised = combineRevisions(checks);
   async function copyRevision() {
     try {
       await navigator.clipboard.writeText(revised);
