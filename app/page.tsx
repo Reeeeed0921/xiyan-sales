@@ -34,6 +34,7 @@ const sourceLabels = {
   录音: "录音转写",
   随记: "销售随记",
   微信: "微信记录",
+  未注明渠道: "未注明渠道",
 };
 function WaitTime({ mock }: { mock: boolean }) {
   const [seconds, setSeconds] = useState(0);
@@ -47,7 +48,7 @@ function WaitTime({ mock }: { mock: boolean }) {
   }, []);
   return (
     <small>
-      {mock ? "Mock 占位演示" : "预计 60–120 秒"} · 已等待 {seconds} 秒
+      {mock ? "Mock 占位演示" : "预计 60–150 秒"} · 已等待 {seconds} 秒
     </small>
   );
 }
@@ -453,21 +454,25 @@ export default function Home() {
                   <small>{evidence.length} 段证据</small>
                 </div>
                 <div className="tabs">
-                  {sources.map((s) => (
-                    <button
-                      key={s}
-                      aria-pressed={source === s}
-                      onClick={() => setSource(s)}
-                    >
-                      {sourceLabels[s]}
-                    </button>
-                  ))}
+                  {sources
+                    .filter(
+                      (s) => s !== "未注明渠道" || materials[s] || source === s,
+                    )
+                    .map((s) => (
+                      <button
+                        key={s}
+                        aria-pressed={source === s}
+                        onClick={() => setSource(s)}
+                      >
+                        {sourceLabels[s]}
+                      </button>
+                    ))}
                 </div>
                 <textarea
                   key={scene + source}
                   aria-label={sourceLabels[source]}
                   disabled={busy}
-                  value={materials[source]}
+                  value={materials[source] ?? ""}
                   placeholder={
                     "在这里粘贴" +
                     sourceLabels[source] +
@@ -484,7 +489,7 @@ export default function Home() {
                 />
                 <div className="line foot">
                   <small>
-                    请按来源分栏粘贴 · 当前 {materials[source].length} 字
+                    请按来源分栏粘贴 · 当前 {materials[source]?.length ?? 0} 字
                   </small>
                   {scene !== "X" && (
                     <button
@@ -497,7 +502,7 @@ export default function Home() {
                           ...drafts,
                           [scene]: {
                             ...materials,
-                            [source]: scenes[scene][source],
+                            [source]: scenes[scene][source] ?? "",
                           },
                         });
                         clear();
@@ -682,7 +687,7 @@ export default function Home() {
                         [scene]: update.materials,
                       }));
                       setSource(update.source);
-                      setGaps(undefined);
+                      setGaps(update.manual ? update.previousGaps : undefined);
                       setLast(update);
                       setResult(update.result);
                     }}

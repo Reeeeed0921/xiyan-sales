@@ -1024,3 +1024,39 @@ nav .gapBadge {
     position: static;
   }
 }
+
+.tabs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tabs:has(button:nth-child(5)) {
+  height: auto;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: flex-start;
+}
+.tabs:has(button:nth-child(5)) button {
+  height: 36px;
+}
+.deltaCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 16px 0 4px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+  font-size: 14px;
+}
+.deltaCounts p {
+  width: 100%;
+  color: var(--dim);
+}
+.deltaCounts b {
+  color: var(--ink);
+  font-weight: 500;
+  margin-right: 10px;
+}
+.change .diff:not([open]) summary span:only-of-type {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -19,17 +19,44 @@ function decimal(input: string) {
   return String(sum + unit);
 }
 
+// Normalize both endpoints together so neither endpoint becomes a bare number.
+function normalizeRanges(text: string) {
+  const value = (s: string) => (/^\d/.test(s) ? String(Number(s)) : decimal(s));
+  return text
+    .replace(
+      /([一二三四五六七八九])、?([二三四五六七八九])十(?=\s*(?:秒|分钟|米|万|元|台|套|帧))/g,
+      (_, a, b) => decimal(a) + "0~" + decimal(b) + "0",
+    )
+    .replace(
+      /(\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千]+)\s*(毫米|厘米|公里|米|万元?|元|分钟|小时|秒|台|套|个|座|处|帧|%)?\s*(?:[-~—–−〜至到]+)\s*(\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千]+)\s*(毫米|厘米|公里|米|万元?|元|分钟|小时|秒|台|套|个|座|处|帧|%)/g,
+      (all, a, u, b, v) =>
+        u && u.replace("万元", "万") !== v.replace("万元", "万")
+          ? all
+          : value(a) + "~" + value(b) + v,
+    );
+}
+
 function normalize(input: string) {
   return (
-    input
-      .replace(/[①-⑳]/g, " ")
-      .normalize("NFKC")
-      .replace(/\b[\w.-]+\.(?:m4a|mp3|wav|aac|mp4|mov|flac)\b/gi, " ")
+    normalizeRanges(
+      input
+        .replace(/[①-⑳]/g, " ")
+        .normalize("NFKC")
+        .replace(/\b[\w.-]+\.(?:m4a|mp3|wav|aac|mp4|mov|flac)\b/gi, " ")
+        .replace(
+          /\b[A-Z]{2,}\s+\d+(?:\.\d+)*(?![\d.]|\s*(?:台|套|万|元|米|个|份|月|号|日|年|%|秒|小时))/g,
+          " ",
+        )
+        .replace(
+          /[A-Za-z][A-Za-z0-9]*\s*[-‐‑–—−]\s*(?:录音|微信|随记|项目卡|未注明渠道)\s*[-‐‑–—−]\s*(\d+)(?:的\1(?!\d|台|元|套|帧|秒|万))?/g,
+          " ",
+        ),
+    )
       .replace(
-        /\b[A-Z]{2,}\s+\d+(?:\.\d+)*(?![\d.]|\s*(?:台|套|万|元|米|个|份|月|号|日|年|%|秒|小时))/g,
-        " ",
+        /([零〇一二两三四五六七八九十百千]+)万([零〇一二两三四五六七八九十百千]+)(?=\s*(?:帧|台|套|个|元|米|秒))/g,
+        (_, a, b) => String(+decimal(a) * 10000 + +decimal(b)),
       )
-      .replace(/[A-Za-z0-9]+-(?:录音|微信|随记|项目卡)-\d+/g, " ")
+      .replace(/(每|逐)\s*帧/g, (_, prefix) => prefix + "1帧")
       .replace(/\b[A-Za-z]+[-_]?\d+(?:[.-]\d+)*(?:[a-z]+)?\b/gi, (code) =>
         /^[A-Z]0\d+$/.test(code) ? code : " ",
       )
@@ -57,10 +84,6 @@ function normalize(input: string) {
       .replace(/星期|礼拜/g, "周")
       .replace(/周天/g, "周日")
       .replace(
-        /([一二三四五六七八九])([二三四五六七八九])十(?=秒|分钟|米|万|元|台|套)/g,
-        (_, a, b) => decimal(a) + "0~" + decimal(b) + "0",
-      )
-      .replace(
         /(?<!周)[零〇一二两三四五六七八九十百千]+(?=\s*(?:那周|年|月|日|号|点|台|套|座|处|帧|米|万|元|小时|分钟|秒|个))/g,
         decimal,
       )
@@ -76,7 +99,6 @@ function normalize(input: string) {
       .replace(/(\d)\s+(?=[年月日号点万元米台套处座份个帧秒%])/g, "$1")
       .replace(/([年月])\s+(?=\d)/g, "$1")
       .replace(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/g, "$1年$2月$3日")
-      .replace(/(\d+)\s*[-~—至到]\s*(\d+)(?=秒|分钟|米|万|元|台|套)/g, "$1~$2")
       .replace(
         /(?<![A-Za-z\d])(?<!\d:)(\d{1,2})[/-](\d{1,2})(?!\d|:\d)/g,
         "$1月$2日",
@@ -100,7 +122,7 @@ function normalize(input: string) {
   );
 }
 const tokens =
-  /\b[A-Z]0\d+\b|(?:\d{4}年)?\d{1,2}月\d{1,2}日?|\d{4}年|\d{1,2}:\d{2}(?::\d{2})?|(?:上|下|本|这)?周[一二三四五六日天]|今天|明天|后天|昨天|次日|今日|明日|上午|下午|中午|晚上|月底|月初|\d+(?:\.\d+)?(?:~\d+)?(?:亿元?|万|千元|元|块钱|公里|千米|毫米|厘米|米|吨|公斤|台|套|处|座|份|个|帧|号|日|月|%|分钟|小时|秒)?/gu;
+  /\b[A-Z]0\d+\b|(?:\d{4}年)?\d{1,2}月\d{1,2}日?|\d{4}年|\d{1,2}:\d{2}(?::\d{2})?|(?:上|下|本|这)?周[一二三四五六日天]|今天|明天|后天|昨天|次日|今日|明日|上午|下午|中午|晚上|月底|月初|\d+(?:\.\d+)?(?:~\d+(?:\.\d+)?)?(?:亿元?|万|千元|元|块钱|公里|千米|毫米|厘米|米|吨|公斤|台|套|处|座|份|个|帧|号|日|月|%|分钟|小时|秒)?/gu;
 function numbers(text: string) {
   return text.match(tokens) ?? [];
 }
@@ -158,6 +180,11 @@ export function unsupported(
   // Only infer totals for explicitly added quantities of the same kind in one citation.
   for (const e of refs) {
     const source = normalize(e.clean);
+    if (
+      /视频|画面|帧|影像/.test(source) &&
+      /每(?:一|1)?张(?:图像|画面|影像|图片|有时间|对应时间)/.test(source)
+    )
+      present.add("1帧");
     // Anchor a weekday to the cited recording, never to today or an unrelated card.
     const header = normalize(e.recordingHeader ?? "");
     const origin = header.match(/(\d{4})年(\d+)月(\d+)日/);
@@ -223,7 +250,12 @@ export function unsupported(
     小时: ["秒", 3600],
     秒: ["秒", 1],
   };
-  function baseUnit(token: string) {
+  function baseUnit(token: string): string {
+    const range = token.match(/^(\d+(?:\.\d+)?)~(\d+(?:\.\d+)?)([^\d.]+)$/);
+    if (range)
+      return (
+        baseUnit(range[1] + range[3]) + "~" + baseUnit(range[2] + range[3])
+      );
     const match = token.match(/^(\d+(?:\.\d+)?)([^\d.]+)$/);
     if (!match || !units[match[2]]) return token;
     const [unit, scale] = units[match[2]];

@@ -18,13 +18,15 @@ export type Update = {
   materials: Materials;
   result: Result;
   manual?: string;
+  previousGaps?: Gaps;
+  previousOpen?: number;
   changes: Change[];
   added: string[];
   source: Source;
 };
 type Task =
   | { kind: "check"; text: string }
-  | { kind: "gaps" }
+  | { kind: "gaps"; comparison?: { previous: Gaps; added: string[] } }
   | { kind: "update"; source: Source; text: string };
 const empty = "模型未返回结果，请重试。";
 function describe(item: Change["after"]) {
@@ -45,6 +47,7 @@ function describe(item: Change["after"]) {
 
 // Use verbatim clauses for the compact view. The disclosure retains both full entries.
 function preview(entry: NonNullable<Change["after"]>, old: boolean) {
+  if (entry.text.startsWith("新增材料称")) return entry.text;
   if ("field" in entry) {
     const former = entry.text.match(
       /(?:原值|原记录|原为|旧值)[为是：: ]*["“「]([^"”」]+)["”」]/,
@@ -133,7 +136,7 @@ export default function Agent({
   const [text, setText] = useState("");
   const [copyStatus, setCopyStatus] = useState("复制整段");
   const [checks, setChecks] = useState<Check[]>([]);
-  const [source, setSource] = useState<Source>(last?.source ?? "微信");
+  const [source, setSource] = useState<Source>("未注明渠道");
   const [addition, setAddition] = useState("");
   const [pending, setPending] = useState<"check" | "update">();
   const [errors, setErrors] = useState<Partial<Record<Task["kind"], string>>>(
@@ -141,6 +144,7 @@ export default function Agent({
   );
   const [refresh, setRefresh] = useState(0);
   const [locked, setLocked] = useState(false);
+  const gapRequest = useRef<Promise<Gaps | undefined> | null>(null);
   const controller = useRef<AbortController | null>(null);
   const index: Map<
     string,
@@ -168,16 +172,26 @@ export default function Agent({
   useEffect(() => {
     const abort = new AbortController();
     controller.current = abort;
+    if (last?.manual && last.previousGaps && !refresh)
+      return () => abort.abort();
     const timer = setTimeout(async () => {
       try {
-        const data = await request(
-          { kind: "gaps" },
+        const promise = request(
+          {
+            kind: "gaps",
+            comparison:
+              last?.previousGaps && !last.manual
+                ? { previous: last.previousGaps, added: last.added }
+                : undefined,
+          },
           scene,
           materials,
           result,
           codeRef.current,
           abort.signal,
         );
+        gapRequest.current = promise.catch(() => undefined);
+        const data = await promise;
         if (!Array.isArray(data?.customer) || !Array.isArray(data?.internal))
           throw Error(empty);
         if (!abort.signal.aborted) setGaps(data);
@@ -194,7 +208,7 @@ export default function Agent({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [scene, materials, result, codeRef, refresh, setGaps]);
+  }, [scene, materials, result, codeRef, refresh, setGaps, last]);
 
   async function submit(task: Exclude<Task, { kind: "gaps" }>) {
     if (pending) return;
@@ -216,7 +230,17 @@ export default function Agent({
       );
       if (signal?.aborted) return;
       if (task.kind === "check") setChecks(data.checks);
-      else onUpdate({ ...data, source: task.source });
+      else {
+        const previousGaps = gaps ?? (await gapRequest.current);
+        if (signal?.aborted) return;
+        onUpdate({
+          ...data,
+          source: task.source,
+          previousGaps: previousGaps ?? undefined,
+          previousOpen: result.report.questions.filter((q) => !("reason" in q))
+            .length,
+        });
+      }
     } catch (e) {
       if (signal?.aborted) return;
       if (
@@ -415,7 +439,7 @@ export default function Agent({
                   disabled={!!pending}
                   onChange={(e) => setSource(e.target.value as Source)}
                 >
-                  {sources.map((s) => (
+                  {[...sources].reverse().map((s) => (
                     <option key={s}>{s}</option>
                   ))}
                 </select>
@@ -423,7 +447,7 @@ export default function Agent({
               <textarea
                 aria-label="新材料"
                 disabled={!!pending}
-                placeholder="粘贴一条新记录，保留时间和发言人…"
+                placeholder="粘贴一条新记录。未注明渠道时，不推定答复人或对话对象。"
                 value={addition}
                 onChange={(e) => setAddition(e.target.value)}
               />
@@ -456,6 +480,55 @@ export default function Agent({
                     </div>
                   )}
                   <References refs={last.added} index={index} />
+                  {!last.manual && (
+                    <div className="deltaCounts" aria-live="polite">
+                      <strong>
+                        未确认 {last.previousOpen} →{" "}
+                        {
+                          result.report.questions.filter(
+                            (q) => !("reason" in q),
+                          ).length
+                        }
+                      </strong>
+                      {gaps && last.previousGaps && gaps.difference ? (
+                        <>
+                          <strong>
+                            信息缺口{" "}
+                            {last.previousGaps.customer.length +
+                              last.previousGaps.internal.length}{" "}
+                            → {count}
+                          </strong>
+                          {gaps.difference.removed.map((why, i) => (
+                            <p key={"r" + i}>
+                              <b>减少</b>
+                              {why}
+                            </p>
+                          ))}
+                          {gaps.difference.added.map((why, i) => (
+                            <p key={"a" + i}>
+                              <b>新增</b>
+                              {why}
+                            </p>
+                          ))}
+                          {!gaps.difference.removed.length &&
+                            !gaps.difference.added.length && (
+                              <p>新增材料未改变原有信息缺口。</p>
+                            )}
+                        </>
+                      ) : errors.gaps ? (
+                        <p>
+                          缺口对比失败，
+                          <button onClick={reload}>重新核对</button>
+                        </p>
+                      ) : (
+                        <small>
+                          {!gaps
+                            ? "正在核对信息缺口…"
+                            : "上次缺口清单不可用，无法比较。"}
+                        </small>
+                      )}
+                    </div>
+                  )}
                   {last.changes.map((item, i) => (
                     <div className="change" key={i}>
                       <strong>

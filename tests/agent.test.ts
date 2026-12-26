@@ -441,3 +441,123 @@ test("模型推翻问题却返回已解决说明时仅留在对比中，部分�
     1,
   );
 });
+
+test("默认来源独立编号，不借用上一条微信的发言人、渠道或角色", async (t) => {
+  const id = "X-未注明渠道-01";
+  const text = "运输安排已确定。";
+  stub(t, {
+    changes: [
+      {
+        op: "新增",
+        section: "facts",
+        refs: [id],
+        item: {
+          role: "客户",
+          type: "客户原话",
+          text: "客户微信说运输已安排。",
+        },
+      },
+      {
+        op: "新增",
+        section: "actions",
+        refs: [id],
+        item: {
+          ...report.actions[0],
+          text: "跟进运输",
+          time: "需先确认",
+          target: "王经理",
+          channel: "微信",
+        },
+      },
+    ],
+  });
+  const r = await run({ kind: "update", text });
+  const data = await r.json();
+  assert.deepEqual(data.added, [id]);
+  assert.equal(data.materials.微信, context.materials.微信);
+  assert.equal(data.materials.未注明渠道, text);
+  assert.deepEqual(data.result.report.facts.at(-1), {
+    role: "未确认",
+    type: "沟通记录",
+    text: "新增材料称“运输安排已确定。”，渠道与答复人未确认。",
+    refs: [id],
+  });
+  assert.equal(data.result.report.actions.at(-1).target, "待确认");
+  assert.equal(data.result.report.actions.at(-1).channel, "需先确认");
+  assert.deepEqual(data.changes[0].after, data.result.report.facts.at(-1));
+});
+test("未注明渠道的材料可关闭原问题且不归入客户原话", async (t) => {
+  const id = "X-未注明渠道-01";
+  stub(t, {
+    changes: [
+      {
+        op: "推翻",
+        id: "questions:0",
+        section: "questions",
+        refs: [id],
+        item: null,
+      },
+    ],
+  });
+  const data = await (
+    await run({ kind: "update", text: "范围已经核实，仅南岸。" })
+  ).json();
+  assert.equal(data.result.report.questions.length, 0);
+  assert.deepEqual(data.result.report.facts.at(-1).refs, [id]);
+  assert.equal(data.changes[1].section, "questions");
+});
+test("增量缺口仅移除有编号的原问题，展示增减原因并清理混用的英文", async (t) => {
+  const row = {
+    who: "工程",
+    why: "运输人未定",
+    ask: "谁负责？",
+    refs: ["X-微信-01"],
+  };
+  const previous = {
+    customer: [{ ...row, who: "客户", why: "待核实地址" }],
+    internal: [row],
+  };
+  const comparison = { previous, added: ["X-微信-02"] };
+  stub(t, {
+    remove: [{ id: "internal:0", reason: "运输人已明确" }],
+    customer: [],
+    internal: [
+      {
+        ...row,
+        why: "排期 depends on 工程安排",
+        ask: "何时可安排？",
+        refs: comparison.added,
+      },
+    ],
+  });
+  const data = await (await run({ kind: "gaps", comparison })).json();
+  assert.deepEqual(data.customer, previous.customer);
+  assert.equal(data.internal.length, 1);
+  assert.deepEqual(data.difference, {
+    removed: ["工程 · 运输人未定。运输人已明确"],
+    added: ["工程 · 排期取决于工程安排"],
+  });
+  assert.doesNotMatch(JSON.stringify(data), /depends/i);
+});
+test("缺口对比拒绝不存在的移除编号及缺少新依据的新增项", async () => {
+  const { applyGapPatch } = await import("../lib/agent");
+  const comparison = { previous: { customer: [], internal: [] }, added: refs };
+  const apply = (raw: unknown) =>
+    applyGapPatch(raw, comparison, delta.evidence, report);
+  assert.throws(() =>
+    apply({
+      customer: [],
+      internal: [],
+      remove: [{ id: "internal:0", reason: "解决" }],
+    }),
+  );
+  assert.throws(() =>
+    apply({
+      customer: [],
+      internal: [
+        { who: "工程", why: "未核实", ask: "是否确认？", refs: ["X-微信-01"] },
+      ],
+      remove: [],
+    }),
+  );
+});

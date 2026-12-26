@@ -25,7 +25,7 @@ export function verifiedChannel(
     [/企微/, /企微|企业微信/],
   ] as const;
   const clauses = rows
-    .filter((r) => action.refs.includes(r.id))
+    .filter((r) => r.source !== "未注明渠道" && action.refs.includes(r.id))
     .flatMap((r) => r.clean.split(/[，。！？；\n]/))
     .filter(
       (c) => !/(?:别|不要|不能|禁止|不用|不发|不得|压缩|看不清|不走)/.test(c),

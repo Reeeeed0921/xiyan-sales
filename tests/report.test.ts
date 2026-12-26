@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { splitEvidence, sceneIds, sources } from "../lib/evidence";
+import {
+  splitEvidence,
+  sceneIds,
+  standardSources as sources,
+} from "../lib/evidence";
 import { scenes } from "../data/scenes";
 import { mockReport } from "../lib/mock";
 import { analyze } from "../lib/model";
@@ -27,7 +31,7 @@ for (const scene of sceneIds)
       for (const row of section)
         for (const ref of row.refs)
           assert.ok(
-            ev.some((e) => e.id === ref && data[e.source].includes(e.text)),
+            ev.some((e) => e.id === ref && data[e.source]?.includes(e.text)),
           );
     }
   });

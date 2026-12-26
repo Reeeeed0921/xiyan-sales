@@ -11,7 +11,7 @@ export const sections = {
 function displayText(text: string, refs: string[]) {
   // Keep the literals in the evidence viewer. Only remove redundant inline reference groups.
   const cleaned = text.replace(
-    /[（(【\[]?([A-Z]-(?:微信|录音|随记|项目卡)-\d{2,}(?:[、，, ·]+[A-Z]-(?:微信|录音|随记|项目卡)-\d{2,})*)[）)】\]]?/g,
+    /[（(【\[]?([A-Z]-(?:微信|录音|随记|项目卡|未注明渠道)-\d{2,}(?:[、，, ·]+[A-Z]-(?:微信|录音|随记|项目卡|未注明渠道)-\d{2,})*)[）)】\]]?/g,
     (match, group: string) =>
       group.split(/[、，, ·]+/).every((id) => refs.includes(id)) ? "" : match,
   );

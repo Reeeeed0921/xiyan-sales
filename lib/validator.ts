@@ -26,7 +26,7 @@ export function validateReport(raw: unknown, evidence: Evidence[]): Result {
       const inline = Object.values(item).flatMap((value) =>
         typeof value === "string"
           ? (value.match(
-              /(?<![A-Za-z0-9-])[A-Z]-(?:录音|项目卡|微信|随记)-[0-9]{2,}(?![A-Za-z0-9-])/g,
+              /(?<![A-Za-z0-9-])[A-Z]-(?:录音|项目卡|微信|随记|未注明渠道)-[0-9]{2,}(?![A-Za-z0-9-])/g,
             ) ?? [])
           : [],
       );

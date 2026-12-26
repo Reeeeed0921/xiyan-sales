@@ -221,3 +221,42 @@ test("行内引用也可点击并参与校验，跨项目、错号和无引用�
   assert.deepEqual(result.report.needs[0].refs, ["X-录音-01"]);
   assert.deepEqual(result.warnings, []);
 });
+test("逐帧、中文数量和范围在引用与结论中双向归一", () => {
+  for (const [source, claim] of [
+    ["每一帧", "1帧"],
+    ["每帧", "每一帧"],
+    ["逐帧", "每一帧"],
+    ["一台", "1台"],
+    ["四十八万", "48万"],
+    ["二三十秒", "20~30秒"],
+    ["二、三十秒", "20秒到30秒"],
+    ["二十至三十秒", "20 – 30 秒"],
+    ["二十秒至三十秒", "20～30秒"],
+    ["1.5至2米", "150~200厘米"],
+  ]) {
+    assert.deepEqual(check(source, claim), [], source);
+    assert.deepEqual(check(claim, source), [], claim);
+  }
+  assert.ok(check("二三十秒", "20~31秒").length);
+  assert.ok(check("二三十秒", "20~30米").length);
+});
+test("编号中的数字和事实数字分别处理", () => {
+  for (const id of [
+    "A-随记-04",
+    "A — 随记 — 04",
+    "X-未注明渠道-12",
+    "B-录音-０８",
+  ]) {
+    assert.deepEqual(check("已有说明", "依据" + id + "，已有说明"), []);
+    assert.deepEqual(check("已有说明", "依据" + id + "，采购4台"), ["4台"]);
+  }
+});
+test("视频帧语境的每一张可比对每一帧，独立票据和编号不能作帧数", () => {
+  assert.deepEqual(
+    check("一万零四十帧，每一张有时间。", "10040帧，每一帧带时间。"),
+    [],
+  );
+  assert.deepEqual(check("发票每一张有时间", "1帧"), ["1帧"]);
+  assert.deepEqual(check("无数字", "A-随记-04的04"), []);
+  assert.deepEqual(check("无数字", "A-随记-04的4台"), ["4台"]);
+});

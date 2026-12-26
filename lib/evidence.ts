@@ -1,9 +1,13 @@
 import { annotateSpeakers } from "./people";
-export const sources = ["项目卡", "录音", "随记", "微信"] as const;
+export const standardSources = ["项目卡", "录音", "随记", "微信"] as const;
+export const unspecified = "未注明渠道";
+export const sources = [...standardSources, unspecified] as const;
 export type Source = (typeof sources)[number];
 export const sceneIds = ["A", "B", "C", "X"] as const;
 export type Scene = (typeof sceneIds)[number];
-export type Materials = Record<Source, string>;
+export type Materials = Record<(typeof standardSources)[number], string> & {
+  未注明渠道?: string;
+};
 export interface Evidence {
   id: string;
   source: Source;
@@ -37,10 +41,11 @@ function cleanLine(source: Source, text: string) {
 
 export function splitEvidence(scene: Scene, input: Materials): Evidence[] {
   const rows = sources.flatMap((source) => {
+    const content = input[source] ?? "";
     let context = "";
     const chunks: { text: string; clean: string; start: number }[] = [];
     let inMessage = false;
-    for (const match of input[source].matchAll(/([^\r\n]+)(\r\n|\n|\r|$)/g)) {
+    for (const match of content.matchAll(/([^\r\n]+)(\r\n|\n|\r|$)/g)) {
       const text = match[1],
         clean = cleanLine(source, text);
       if (!clean) continue;
@@ -56,7 +61,7 @@ export function splitEvidence(scene: Scene, input: Materials): Evidence[] {
       ) {
         const previous = chunks.at(-1)!;
         const end = match.index + text.length;
-        previous.text = input[source].slice(previous.start, end);
+        previous.text = content.slice(previous.start, end);
         previous.clean += "\n" + clean;
       } else {
         chunks.push({ text, clean, start: match.index });

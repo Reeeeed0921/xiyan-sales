@@ -1,13 +1,19 @@
 import { z } from "zod";
-import { sceneIds, sources } from "./evidence";
+import { sceneIds } from "./evidence";
 export const requestSchema = z
   .strictObject({
     scene: z.enum(sceneIds),
-    materials: z.record(z.enum(sources), z.string()),
+    materials: z.strictObject({
+      项目卡: z.string(),
+      微信: z.string(),
+      随记: z.string(),
+      录音: z.string(),
+      未注明渠道: z.string().optional(),
+    }),
   })
   .refine(({ materials }) => {
     const size = Object.values(materials).join("").length;
-    return size <= 40000 && Object.values(materials).some((v) => v.trim());
+    return size <= 40000 && Object.values(materials).some((v) => v?.trim());
   });
 const field = z.string().trim().min(1);
 const claim = z.strictObject({

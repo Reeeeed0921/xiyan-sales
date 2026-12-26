@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { checkAccess } from "../../../lib/access";
-import { checkPromises, findGaps, splitSentences } from "../../../lib/agent";
+import {
+  checkPromises,
+  findGaps,
+  splitSentences,
+  comparisonSchema,
+  updateGaps,
+} from "../../../lib/agent";
 import {
   appendMaterial,
   updateReport,
@@ -18,10 +24,13 @@ const schema = z.strictObject({
   task: z.discriminatedUnion("kind", [
     z.strictObject({
       kind: z.literal("update"),
-      source: z.enum(sources),
+      source: z.enum(sources).default("未注明渠道"),
       text: z.string().trim().min(1).max(40000),
     }),
-    z.strictObject({ kind: z.literal("gaps") }),
+    z.strictObject({
+      kind: z.literal("gaps"),
+      comparison: comparisonSchema.optional(),
+    }),
     z.strictObject({
       kind: z.literal("check"),
       text: z.string().trim().min(1).max(3000),
@@ -70,7 +79,11 @@ export async function POST(request: Request) {
         }
       }
       case "gaps":
-        return Response.json(await findGaps(evidence, report));
+        return Response.json(
+          task.comparison
+            ? await updateGaps(evidence, report, task.comparison)
+            : await findGaps(evidence, report),
+        );
       case "check": {
         const length = splitSentences(task.text).length;
         if (!length || length > 40)

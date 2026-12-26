@@ -58,6 +58,9 @@ export function applyIncrement(
   added: string[],
 ) {
   const { changes, unchangedAudit } = response.parse(raw);
+  const anonymous = evidence.filter(
+    (row) => added.includes(row.id) && row.source === "未注明渠道",
+  );
   const priorWarnings = validateReport(report, evidence).warnings;
   const ids = new Set(evidence.map((e) => e.id));
   const excluded = new Set(
@@ -72,6 +75,20 @@ export function applyIncrement(
     actions: [],
   };
   const diff: Change[] = [];
+  // Record the verbatim source once, without promoting a model-assigned speaker.
+  if (anonymous.length) {
+    const fact: Report["facts"][number] = {
+      text:
+        "新增材料称“" +
+        anonymous.map((row) => row.text).join("；") +
+        "”，渠道与答复人未确认。",
+      type: "沟通记录",
+      role: "未确认",
+      refs: anonymous.map((row) => row.id),
+    };
+    additions.facts.push(fact);
+    diff.push({ section: "facts", op: "新增", after: fact, refs: fact.refs });
+  }
   for (const { section: key, op, id, item, refs } of changes) {
     const add = op === "新增";
     const index = report[key].findIndex((_, i) => key + ":" + i === id);
@@ -86,6 +103,7 @@ export function applyIncrement(
       ) && refs.some((r) => added.includes(r)),
       "每项变更必须引用新材料编号",
     );
+    if (anonymous.length && key === "facts" && add) continue;
     const merged = [...new Set([...refs, ...(before?.refs ?? [])])];
     let after: Change["after"];
     if (item) {
@@ -94,6 +112,37 @@ export function applyIncrement(
       if (key === "actions") {
         const action = reportSchema.shape.actions.element.parse(after);
         after = { ...action, channel: verifiedChannel(action, evidence) };
+      }
+      if (anonymous.length) {
+        if ("role" in after || key === "facts") {
+          after = {
+            text: after.text,
+            refs: merged,
+            type: "沟通记录",
+            role: "未确认",
+          };
+        }
+        if ("target" in after) {
+          const old = before && "target" in before ? before : null;
+          after.target = old?.target ?? "待确认";
+          after.channel = old?.channel ?? "需先确认";
+        }
+        const prior = before
+          ? Object.values(before)
+              .filter((v) => typeof v === "string")
+              .join(" ")
+          : "";
+        const attributed =
+          Object.values(after)
+            .filter((v) => typeof v === "string")
+            .join(" ")
+            .match(
+              /(?:客户|对方|销售|研发|工程师|同事|[\u4e00-\u9fa5]{1,3}(?:老师|经理|总监|工程师))(?:(?:已|通过微信|明确|最新|再次|在微信中|直接|正式|在群里)){0,3}(?:称|答复|回复|说|表示|通知|反馈|告知|确认了|已确认|原话)|(?:微信|邮件|电话|群聊|录音)(?:中|里|记录|回复|答复|沟通|确认)/g,
+            ) ?? [];
+        requireValid(
+          attributed.every((phrase) => prior.includes(phrase)),
+          "新增材料不得归为特定人或渠道的答复，只说新增材料称，不推断对象",
+        );
       }
       if (key === "audit" && before)
         requireValid(
@@ -114,7 +163,9 @@ export function applyIncrement(
     if (after) {
       const inline = Object.values(after).flatMap((value) =>
         typeof value === "string"
-          ? (value.match(/[A-Z]-(?:录音|项目卡|微信|随记)-\d{2,}/g) ?? [])
+          ? (value.match(
+              /[A-Z]-(?:录音|项目卡|微信|随记|未注明渠道)-\d{2,}/g,
+            ) ?? [])
           : [],
       );
       requireValid(
@@ -293,9 +344,16 @@ export function updateReport(
     report[key].map((item, i) => ({ id: key + ":" + i, ...item })),
   );
   return structured(
-    `对本次新增证据 added 做增量分析。只返回直接受影响的条目，禁止重写整份报告、润色、改变无关内容。逐项对照旧项目卡 audit；范围、日期等被推翻时必须同步修改对应 audit（保留 field，status 需更新，text 明写原值、当前范围和排除项）。没有变化的原 audit 的 id 全放 unchangedAudit。核对 needs、facts、questions、actions，新事实新增到 facts，旧原话作为历史保留，逐条核对原 questions，已解决或取消的问题必须用 op 推翻加原 id、item:null 删除，部分解决必须用修改保留仍未确认的部分，questions 的推翻代表整条问题已关闭，不能用推翻表示部分变化。新增未决事项用新增，不能只写在 facts 中。失效动作推翻删除。不得依据消息来源推测发送渠道，原文未指定写需先确认。销售推测不得改写为客户事实，不用作对账依据，串扰只进入 questions。客户明确取消、撤回、否定原范围或旧值失效时，旧结论（包括 audit）标推翻，item 写替代条目。只补充细节且不否定原意时才标修改。不要因新材料无关地追加动作或重新追问已确认事项。正文不写证据编号。无关或重复可返回空 changes。
+    `对本次新增证据 added 做增量分析。来源为未注明渠道时，系统会自动保留原文，不必新增 facts。只按新增材料的字面内容更新受影响结论；禁止写成客户、内部、销售或具体姓名的表态，不推断对话对象或归属，不推断微信等渠道。需要说明来源时只写“新增材料称”。即使来源未注明，也要按材料中明确的解决或取消结论移除对应的原 questions，不另建追问身份或渠道的条目。只返回直接受影响的条目，禁止重写整份报告、润色、改变无关内容。逐项对照旧项目卡 audit；范围、日期等被推翻时必须同步修改对应 audit（保留 field，status 需更新，text 明写原值、当前范围和排除项）。没有变化的原 audit 的 id 全放 unchangedAudit。核对 needs、facts、questions、actions，新事实新增到 facts，旧原话作为历史保留，逐条核对原 questions，已解决或取消的问题必须用 op 推翻加原 id、item:null 删除，部分解决必须用修改保留仍未确认的部分，questions 的推翻代表整条问题已关闭，不能用推翻表示部分变化。新增未决事项用新增，不能只写在 facts 中。失效动作推翻删除。不得依据消息来源推测发送渠道，原文未指定写需先确认。销售推测不得改写为客户事实，不用作对账依据，串扰只进入 questions。客户明确取消、撤回、否定原范围或旧值失效时，旧结论（包括 audit）标推翻，item 写替代条目。只补充细节且不否定原意时才标修改。不要因新材料无关地追加动作或重新追问已确认事项。正文不写证据编号。无关或重复可返回空 changes。
 严格格式 {"unchangedAudit":["audit:0"],"changes":[{"section":"needs","op":"修改","id":"needs:0","refs":["新增证据编号"],"item":{"text":"更新后的整条结论"}}]}。section 取 needs/facts/audit/questions/actions。op 为 新增/修改/推翻。id 精确复制 entries 的原 id，每个只能改一次；新增填 null。refs 放在 item 外，必须至少引用一个 added 中的编号，需要时补引其他原文，系统自动保留被修改条目的旧引用。item 仅放更新字段，推翻可放替代条目或 null 表示删除；audit 不可删除。新增时 item 必填 text；facts 另填 type（客户原话/销售推测/未确认/互相冲突/沟通记录）及 role（客户/销售/内部同事/第三方/未确认），audit 另填 field、status（保留/需更新/存疑），actions 另填 target、time、channel、constraints；questions 除疑似串扰需 type 和 reason 外只填 text。不得使用其他字段。`,
-    { evidence, added, entries },
+    {
+      evidence,
+      added,
+      entries,
+      openQuestions: entries.filter(
+        (e) => e.id.startsWith("questions:") && !("reason" in e),
+      ),
+    },
     (raw) => applyIncrement(readPatch(raw, report), report, evidence, added),
     AbortSignal.timeout(255000),
   );
